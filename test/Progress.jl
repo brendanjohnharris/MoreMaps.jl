@@ -281,6 +281,18 @@ end
     end
 end
 
+@testitem "Reports without a value" setup = [Setup] begin
+    infos = []
+    P = CompositeLogger(CallbackLogger(info -> push!(infos, info)), QualityLogger(; io = devnull))
+
+    MoreMaps.init_log!(P, 2)
+    foreach(i -> MoreMaps.log_log!(P, i), 1:2)
+    MoreMaps.close_log!(P)
+
+    @test map(info -> (info.i, info.y), infos) == [(1, nothing), (2, nothing)]
+    @test last(P.loggers).done == 2
+end
+
 @testitem "Term" setup = [Setup] begin
     using Term
     x = randn(10)
