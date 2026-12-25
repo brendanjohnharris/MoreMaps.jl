@@ -252,6 +252,35 @@ end
     @test length(logger.logs) ≥ N - 1
 end
 
+@testitem "Reports during a computation" setup = [Setup] begin
+    using Term
+
+    function ontime(P, reported)
+        n = map(Chart(P), 1:10) do _
+            t = time_ns() + 10^6 # Compute for 1 ms, without yielding
+            while time_ns() < t
+            end
+            return reported()
+        end
+        return length(unique(n)) > 7
+    end
+
+    done = Ref(0)
+    slow(e) = (foreach(_ -> yield(), 1:20); done[] = e.done) # Takes several turns, as printing does
+    @test ontime(CallbackLogger(slow), () -> done[])
+
+    io = IOBuffer()
+    @test ontime(QualityLogger(; io), () -> position(io))
+
+    P = MoreMaps.TermLogger()
+    @test redirect_stdout(() -> ontime(P, () -> last(P.Progress.jobs).i), devnull)
+
+    for P in (LogLogger(10), MoreMaps.ProgressLogger(10))
+        logger = TestLogger(; min_level = Logging.BelowMinLevel)
+        @test with_logger(() -> ontime(P, () -> length(logger.logs)), logger)
+    end
+end
+
 @testitem "Term" setup = [Setup] begin
     using Term
     x = randn(10)
