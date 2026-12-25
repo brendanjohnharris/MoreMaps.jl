@@ -10,8 +10,8 @@ The first message, `Progress: 0 / 100 (??s / ??s)`, has no times. Each later one
 done, the elapsed time, and the estimated total time, e.g. `Progress: 20 / 100 (2s / 10s)`. If
 elements finish out of order, the number of elements done is approximate, unless `nlogs = 0`.
 
-With `Sequential`, messages wait until `f` yields, e.g. in `sleep`. If `f` only computes, call
-`yield()` in it; otherwise, all messages can appear at the end of the map.
+In threaded maps, messages can be late if the map starts on a thread that it also uses: if Julia
+has no interactive thread (`julia -t 4,0`, or `-t 4` before Julia 1.12), or in `Threads.@spawn`.
 
 ## Arguments
 - `nlogs::Int`: Approximate number of messages after the first (default: 10); `0` logs every element
