@@ -96,6 +96,8 @@ The output element type is inferred from `f` and the input element types: `map(i
 - `CallbackLogger`: Calls a user function per completed element (a programmatic sink)
 - `CompositeLogger`: Forwards progress events to multiple child loggers
 
+Maps that run at the same time, e.g. in an outer `Asyncmap`, can interrupt each other when a logger reports. Give each its own logger (or they can hang) and work buffers (or results can be wrong).
+
 ## Monitoring
 
 `Monitor` occupies the progress slot and cheaply records each job (two clock and GC
@@ -241,7 +243,7 @@ A progress logger is a subtype of `MoreMaps.Progress`. To add a new logger `MyLo
     - `MoreMaps.log_log!(P::MyLogger, i::Int, y)`: receive the produced value (e.g. for `QualityLogger`-style scoring). The default forwards to the two-argument form.
     - `MoreMaps.init_log!(P::MyLogger, total::Int, C::Chart)`: receive the Chart for richer summaries. The default forwards to the two-argument form.
 
-3.  If the logger ships events over a `RemoteChannel` to a driver-side consumer `Task`, subtype `MoreMaps.ChannelProgress` instead of `MoreMaps.Progress` and name the fields `channel` and `consumer`: this provides `MoreMaps._open_channel!(P, T)`, `MoreMaps._close_consumer!(P, sentinel)`, and a `Serialization.serialize` method that nulls the consumer so the logger can cross worker boundaries (see `LogLogger.jl` or `CallbackLogger.jl` for the pattern).
+3.  If the logger ships events over a `RemoteChannel` to a driver-side consumer `Task`, subtype `MoreMaps.ChannelProgress` instead of `MoreMaps.Progress` and name the fields `channel` and `consumer`: this provides `MoreMaps._open_channel!(P, T)`, `MoreMaps._report!(P, event)` (sends an event, and lets the consumer run if it is tied to the same thread), `MoreMaps._close_consumer!(P, sentinel)`, and a `Serialization.serialize` method that nulls the consumer so the logger can cross worker boundaries (see `LogLogger.jl` or `CallbackLogger.jl` for the pattern).
 
 ## Shared helpers
 

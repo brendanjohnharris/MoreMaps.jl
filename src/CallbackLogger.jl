@@ -78,7 +78,7 @@ function init_log!(P::CallbackLogger, total)
     end
 end
 
-log_log!(P::CallbackLogger, i, y) = put!(P.channel::RemoteChannel{Channel{Any}}, (i, y))
-log_log!(P::CallbackLogger, i) = put!(P.channel::RemoteChannel{Channel{Any}}, (i, nothing))
+log_log!(P::CallbackLogger, i, y) = _report!(P, (i, y))
+log_log!(P::CallbackLogger, i) = _report!(P, (i, nothing))
 
 close_log!(P::CallbackLogger) = _close_consumer!(P, nothing)

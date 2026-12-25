@@ -298,9 +298,9 @@ function log_log!(P::QualityLogger, i, y)
     catch
         false
     end
-    return put!(P.channel::RemoteChannel{Channel{Float64}}, _ql_score(q))
+    return _report!(P, _ql_score(q))
 end
 
-log_log!(P::QualityLogger, i) = put!(P.channel::RemoteChannel{Channel{Float64}}, _ql_score(P.quality(nothing)))
+log_log!(P::QualityLogger, i) = _report!(P, _ql_score(P.quality(nothing)))
 
 close_log!(P::QualityLogger) = _close_consumer!(P, NaN)

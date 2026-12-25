@@ -52,6 +52,18 @@ function _open_channel!(P::ChannelProgress, ::Type{T}, buffer::Int = _CHANNEL_BU
     return P.channel = RemoteChannel(() -> Channel{T}(buffer), 1)
 end
 
+function _report!(P::ChannelProgress, event) # send, and let the consumer run even if the map only computes
+    ch = P.channel::RemoteChannel
+    put!(ch, event)
+    myid() == 1 || return # On workers, `put!` waits, so the consumer runs
+    c = P.consumer
+    for _ in 1:100 # Enough turns to print, without waiting for a slow callback
+        c isa Task && Threads.threadid(c) == Threads.threadid() && isready(ch) || break # Tied to its thread
+        yield()
+    end
+    return
+end
+
 function _close_consumer!(P::ChannelProgress, sentinel) # in-band close signal, then drain
     put!(P.channel::RemoteChannel, sentinel)
     c = P.consumer

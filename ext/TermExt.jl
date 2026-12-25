@@ -64,7 +64,7 @@ function init_log!(P::MoreMaps.TermLogger, N)
     end
 end
 
-log_log!(P::MoreMaps.TermLogger, i) = put!(P.channel::RemoteChannel{Channel{Bool}}, true)
+log_log!(P::MoreMaps.TermLogger, i) = MoreMaps._report!(P, true)
 
 function close_log!(P::MoreMaps.TermLogger)
     MoreMaps._close_consumer!(P, false)
