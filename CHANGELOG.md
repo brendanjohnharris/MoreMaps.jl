@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.1] - 2026-12-26
+
+### Added
+- Docstrings for `Chart` and `NoExpansion`.
+- `MoreMaps._report!(P, event)` for custom loggers that subtype `MoreMaps.ChannelProgress`: sends an event, and lets the consumer run if it is tied to the same thread.
+
+### Changed
+- Maps yield after each report (about 1 µs), even if the function only computes. Maps that run at the same time, e.g. in an outer `Asyncmap`, therefore need their own logger (or they can hang) and work buffers (or results can be wrong).
+
+### Fixed
+- With `Sequential`, loggers report while the function computes. Before, `LogLogger` printed its messages at the end, with wrong numbers.
+- By default, `QualityLogger` scores `NaN`s of any number type as 0, including complex numbers and quantities with units (was only floats).
+- Docstrings and README: `OhMyThreaded` is not load-balanced by default. For uneven elements above ~1 µs, use `OhMyThreaded(; scheduler = :greedy)`.
+- Docstrings: `nlogs` is approximate, `ProgressLogger` does not work with `Polyestered`, the callback of `CallbackLogger` must not throw, and the default `batchsize` of `Daggermap` does not count threads.
+
+### Maintenance
+- Dependabot replaces CompatHelper.
+- Bumped `codecov/codecov-action` from 6 to 7 (#9) and `actions/checkout` from 4 to 7 (#10).
+
 ## [0.4.0] - 2026-10-25
 
 ### Breaking
@@ -110,7 +129,8 @@ First tagged release.
 ### Notes
 - Generated from `PkgTemplates`.
 
-[Unreleased]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.2.0...v0.2.1
