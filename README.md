@@ -78,7 +78,7 @@ The output element type is inferred from `f` and the input element types: `map(i
 |----|----|----|----|
 | `Sequential` | — | ~0.2 µs | Default; small or fast maps, debugging, deterministic execution order |
 | `Threaded` | `julia -t` | ~4 µs | CPU-bound elements on one machine; `Threads.@threads` |
-| `OhMyThreaded` | OhMyThreads.jl, `julia -t` | ~0.2 µs | Uneven per-element cost; chunked, load-balanced scheduling. Prefer over `Threaded` |
+| `OhMyThreaded` | OhMyThreads.jl, `julia -t` | ~0.2 µs | Many cheap elements of similar cost. For uneven cost above ~1 µs, use `OhMyThreaded(; scheduler = :greedy)` |
 | `Polyestered` | Polyester.jl, `julia -t` | ~1 µs | Very cheap elements at large N. Supports only `NoProgress` and `Monitor` (Polyester tasks must not yield) |
 | `Asyncmap` | — | ~5 µs | IO-bound elements (file loading, network): tasks overlap while waiting. No gain for CPU-bound work |
 | `Pmap` | `addprocs` | ~100 µs | Expensive elements (more than ~10 ms each) across processes; below that, serialization dominates |
@@ -92,7 +92,7 @@ The output element type is inferred from `f` and the input element types: `map(i
 - `LogLogger`: Logs progress information with `@info`
 - `ProgressLogger`: Uses `ProgressLogging.jl`
 - `TermLogger`: Uses `Term.jl`
-- `QualityLogger`: Shows a quality metric (e.g. percentage of NaN values) in a progress array
+- `QualityLogger`: Shows a quality score in a progress array (by default, the share of a number, array, or tuple that is not `NaN`)
 - `CallbackLogger`: Calls a user function per completed element (a programmatic sink)
 - `CompositeLogger`: Forwards progress events to multiple child loggers
 

@@ -11,8 +11,8 @@ Maps over elements of an array using `Polyester.@batch`: threading with very low
 per-iteration overhead.
 
 Best for:
-- Large arrays of cheap elements, where the per-task overhead of `Threaded` or
-  `OhMyThreaded` dominates the work itself
+- Large arrays of cheap elements, where the per-element overhead of `Threaded` dominates the work
+  itself
 
 ## Usage
 

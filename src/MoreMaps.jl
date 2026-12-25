@@ -138,10 +138,12 @@ The settings of a map, used as `map(f, Chart(...), x)`. Positional arguments can
 order, since each is recognized by its type.
 
 ## Arguments
-- `leaf`: the type of element that `f` receives; `MoreMaps.All` is each element of the outer array
+- `leaf`: the type of element that `f` receives, found in the first input; `MoreMaps.All` is each
+  element of the outer array
 - `backend`: how the elements are scheduled, e.g. [`Sequential`](@ref) or [`Threaded`](@ref)
 - `progress`: the progress logger, e.g. [`NoProgress`](@ref) or [`LogLogger`](@ref)
-- `expansion`: how several inputs are combined, e.g. `Iterators.product`
+- `expansion`: how several inputs are combined, e.g. `Iterators.product`; use it with the default
+  `leaf`
 
 A bare type is read as `leaf`, so write `Chart(Threaded())`, not `Chart(Threaded)`.
 """

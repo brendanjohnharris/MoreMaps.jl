@@ -6,11 +6,15 @@ export LogLogger
     LogLogger(nlogs::Int = 10, level::LogLevel=Info)
 
 A progress logger that displays progress information using `@info` messages.
-Each message gives the elements done, the elapsed time, and the estimated total time, e.g.
-`Progress: 20 / 100 (2s / 10s)`.
+The first message, `Progress: 0 / 100 (??s / ??s)`, has no times. Each later one gives the elements
+done, the elapsed time, and the estimated total time, e.g. `Progress: 20 / 100 (2s / 10s)`. If
+elements finish out of order, the number of elements done is approximate, unless `nlogs = 0`.
+
+With `Sequential`, messages wait until `f` yields, e.g. in `sleep`. If `f` only computes, call
+`yield()` in it; otherwise, all messages can appear at the end of the map.
 
 ## Arguments
-- `nlogs::Int`: Number of progress messages to display (default: 10); `0` logs every element
+- `nlogs::Int`: Approximate number of messages after the first (default: 10); `0` logs every element
 
 ## Usage
 
