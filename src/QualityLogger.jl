@@ -34,11 +34,12 @@ end
 const _fmt_human_time = _format_human_time
 
 """
-    QualityLogger(; nlogs = 0, width = 0, status_width = 20, quality = _default_quality, io = stdout)
+    QualityLogger(; nlogs = 0, width = 0, status_width = 20, quality, io = stdout, use_color = true)
 
-Terminal logger that prints rows of colored blocks.
+Terminal logger that prints rows of colored blocks, one per element, in order of completion.
 
-`quality(y)` may return either:
+By default, the score of a result is the fraction of its values that are not `NaN`. Set your own
+with `quality(y)`, which may return either:
 - `Bool` (`true -> 1.0`, `false -> 0.0`)
 - A real-valued score, interpreted in `[0, 1]` (values are clamped)
 

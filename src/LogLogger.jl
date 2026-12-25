@@ -6,10 +6,11 @@ export LogLogger
     LogLogger(nlogs::Int = 10, level::LogLevel=Info)
 
 A progress logger that displays progress information using `@info` messages.
-Shows periodic updates during mapping operations.
+Each message gives the elements done, the elapsed time, and the estimated total time, e.g.
+`Progress: 20 / 100 (2s / 10s)`.
 
 ## Arguments
-- `nlogs::Int`: Number of progress messages to display (default: 10)
+- `nlogs::Int`: Number of progress messages to display (default: 10); `0` logs every element
 
 ## Usage
 

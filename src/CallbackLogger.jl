@@ -13,7 +13,8 @@ single `NamedTuple` with fields:
 - `elapsed`: seconds since the map started
 
 The callback always runs on the driver process (on the logger's consumer task), so it can
-safely mutate driver-local state even under distributed backends.
+safely mutate driver-local state even under distributed backends. It must not throw: an error
+ends the logging task, and if more than about 256 elements remain, the map never returns.
 
 ## Usage
 

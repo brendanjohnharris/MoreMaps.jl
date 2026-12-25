@@ -46,7 +46,7 @@ julia> result
   81
  100
 
-julia> C_threaded = Chart(Threaded(), ProgressLogger(3)); # Works with any backend
+julia> C_threaded = Chart(Threaded(), ProgressLogger(3)); # Works with any backend but `Polyestered`
 ```
 
 Best with:

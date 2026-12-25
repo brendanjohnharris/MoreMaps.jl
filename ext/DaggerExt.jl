@@ -13,7 +13,8 @@ Maps concurrently over elements of an array using Dagger.jl's task-based paralle
 
 Elements are grouped into batches of `batchsize` and one Dagger task is spawned per batch,
 amortizing the per-task scheduler overhead. `batchsize = 0` (the default) picks
-`cld(N, 4 * nprocs())`, giving each process about four batches for load balancing.
+`cld(N, 4 * nprocs())`, giving each process about four batches for load balancing. Threads are not
+counted, so set `batchsize` yourself in a single process with more than four threads.
 The remaining `kwargs` are passed to `Dagger.Options` and apply to each batch task
 (e.g. `scope`, `occupancy`).
 
