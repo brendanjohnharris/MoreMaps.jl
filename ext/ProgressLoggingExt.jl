@@ -16,7 +16,7 @@ Combines `LogLogger` functionality with ProgressLogging.jl's structured progress
 Useful for applications that need standardized progress reporting (e.g., Pluto.jl notebooks, IDEs).
 
 ## Arguments
-- `nlogs::Int`: Number of progress update intervals (default: 10)
+- `nlogs::Int`: Approximate number of progress updates (default: 10); `0` reports every element
 - `id`: Unique identifier for the progress logger (default: auto-generated UUID)
 - `kwargs...`: Additional keyword arguments passed to `ProgressLogging.Progress`
 
@@ -46,7 +46,7 @@ julia> result
   81
  100
 
-julia> C_threaded = Chart(Threaded(), ProgressLogger(3)); # Works with any backend
+julia> C_threaded = Chart(Threaded(), ProgressLogger(3)); # Works with any backend but `Polyestered`
 ```
 
 Best with:

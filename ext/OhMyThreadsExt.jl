@@ -7,13 +7,13 @@ import MoreMaps: OhMyThreaded, Chart, backend
 """
     OhMyThreaded(; kwargs...)
 
-Maps concurrently over elements of an array using `OhMyThreads.tforeach`: chunked,
-load-balanced task-based threading. Keyword options are forwarded to `tforeach`
-(e.g. `scheduler`, `ntasks`, `chunksize`, `chunking`).
+Maps concurrently over elements of an array using `OhMyThreads.tforeach`: chunked, task-based
+threading. Keyword options are forwarded to `tforeach` (e.g. `scheduler`, `ntasks`, `chunksize`,
+`chunking`). By default, the elements are split into consecutive blocks, at most as many as there
+are threads; if their cost is uneven and above ~1 µs, pass `scheduler = :greedy`.
 
 Best for:
-- Uneven per-element cost, where chunked scheduling load-balances better than
-  `Threads.@threads`
+- Many cheap elements of similar cost
 - Tuning task granularity without changing backends
 
 ## Usage
