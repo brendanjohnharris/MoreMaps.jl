@@ -15,8 +15,7 @@ const _QL_BOLD = "\e[1m"
 const _QL_RESET = "\e[0m"
 const _QL_BLOCK = "█"
 
-_default_quality(y::AbstractFloat) = !isnan(y)
-_default_quality(y::Number) = true
+_default_quality(y::Number) = !(isnan(y)::Bool) # Inferable for an abstract `Number`
 _default_quality(y::Tuple) = sum(_default_quality, y) / length(y)
 _default_quality(y::AbstractArray) = sum(_default_quality, y) / length(y)
 _default_quality(y) = true

@@ -306,6 +306,19 @@ end
     @test occursin("█", printed)
 end
 
+@testitem "QualityLogger default score" setup = [Setup] begin
+    q = QualityLogger().quality
+    @test all(==(0), map(q, Any[NaN, NaN32, complex(NaN, 1.0), complex(1.0, NaN)]))
+    @test all(==(1), map(q, Any[1.0, Inf, 2, 1 // 2, true, 1.0 + 2im, missing, "a"]))
+    @test q([complex(NaN, 0.0), 1.0 + 0im]) == 0.5
+    @test q((NaN, 1.0)) == 0.5
+    @test q([[NaN], [1.0, 2.0, 3.0]]) == 0.5 # The mean of the scores 0 and 1
+
+    blocks(f) = (io = IOBuffer(); map(f, Chart(QualityLogger(; io)), 1:4); String(take!(io)))
+    count_black(s) = count(MoreMaps._QL_BLACK * MoreMaps._QL_BLOCK, s)
+    @test count_black(blocks(x -> complex(NaN, x))) == count_black(blocks(x -> complex(x, x))) + 4
+end
+
 @testitem "QualityLogger 6-color bands" setup = [Setup] begin
     x = randn(1000)
 
