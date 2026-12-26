@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2] - 2026-12-26
+
+### Changed
+- With an expansion, maps over tuples or named tuples return an array, as for other inputs. This includes the maps that returned a complete tuple before, e.g. over one tuple. Without an expansion, they still return a tuple or named tuple.
+
+### Fixed
+- With an expansion, maps return every result if the first input is a tuple, or if all inputs are named tuples. Since 0.3.0, they returned at most as many as the first input has elements, without an error: `map(+, Chart(Iterators.product), (1, 2), (10, 20, 30))` gave 2 of the 6 sums. With fewer results than that, they threw an error.
+
 ## [0.4.1] - 2026-12-26
 
 ### Added
@@ -129,7 +137,8 @@ First tagged release.
 ### Notes
 - Generated from `PkgTemplates`.
 
-[Unreleased]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/brendanjohnharris/MoreMaps.jl/compare/v0.2.1...v0.3.0
