@@ -9,9 +9,8 @@
     y = @inferred map(f, C, x)
     @test y == map(f, x)
 
-    C = Chart(MoreMaps.Sequential(), Union{}) # * Generic map. Must specify a leaf other than Union{} for type stability
-    @test_throws "return type" (@inferred map(f, C, x))
-    @test map(f, C, x) == map(f, x)
+    C = Chart(MoreMaps.Sequential(), Union{}) # * Generic map
+    @test @inferred(map(f, C, x)) == map(f, x)
 
     # * Test passing jus ta backend, no Chart
     @test map(f, MoreMaps.Sequential(), x) == map(f, x)
@@ -32,9 +31,8 @@ end
     y = @inferred map(f, C, x)
     @test y == map(f, x)
 
-    C = Chart(MoreMaps.Threaded(), Union{}) # * Generic map. Must specify a leaf other than Union{} for type stability
-    @test_throws "return type" (@inferred map(f, C, x))
-    @test map(f, C, x) == map(f, x)
+    C = Chart(MoreMaps.Threaded(), Union{}) # * Generic map
+    @test @inferred(map(f, C, x)) == map(f, x)
 
     @test map(x -> 2x, Chart(MoreMaps.Threaded()), Any[1, 2.5])[2] === 5.0 # was narrowed to Int
 end
@@ -56,9 +54,8 @@ end
         y = @inferred map(f, C, x)
         @test y == map(f, x)
 
-        C = Chart(MoreMaps.Pmap(), Union{}) # * Generic map. Must specify a leaf other than Union{} for type stability
-        @test_throws "return type" (@inferred map(f, C, x))
-        @test map(f, C, x) == map(f, x)
+        C = Chart(MoreMaps.Pmap(), Union{}) # * Generic map
+        @test @inferred(map(f, C, x)) == map(f, x)
     catch e
         rethrow(e)
     finally
@@ -86,9 +83,8 @@ end
         y = @inferred map(f, C, x)
         @test y == map(f, x)
 
-        C = Chart(MoreMaps.Daggermap(), Union{}) # * Generic map. Must specify a leaf other than Union{} for type stability
-        @test_throws "return type" (@inferred map(f, C, x))
-        @test map(f, C, x) == map(f, x)
+        C = Chart(MoreMaps.Daggermap(), Union{}) # * Generic map
+        @test @inferred(map(f, C, x)) == map(f, x)
 
         # * Batch size edge cases
         x10 = randn(10)
@@ -140,8 +136,7 @@ end
     @test y == map(f, x)
 
     C = Chart(MoreMaps.Asyncmap(), Union{}) # * Generic map
-    @test_throws "return type" (@inferred map(f, C, x))
-    @test map(f, C, x) == map(f, x)
+    @test @inferred(map(f, C, x)) == map(f, x)
 
     # * Concurrency: 20 sleeps of 50 ms should overlap, not serialize (~1 s serialized)
     map(_ -> sleep(0.05), Chart(MoreMaps.Asyncmap()), 1:20) # warmup: exclude compilation
@@ -170,8 +165,7 @@ end
     @test y == map(f, x)
 
     C = Chart(MoreMaps.OhMyThreaded(), Union{}) # * Generic map
-    @test_throws "return type" (@inferred map(f, C, x))
-    @test map(f, C, x) == map(f, x)
+    @test @inferred(map(f, C, x)) == map(f, x)
 
     logger = TestLogger()
     y = with_logger(logger) do

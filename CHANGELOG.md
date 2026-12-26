@@ -1,11 +1,20 @@
 # Changelog
 
-## [0.4.2] - 2026-12-26
+## [0.4.2] - 2026-12-27
 
 ### Changed
 - With an expansion, maps over tuples or named tuples return an array, as for other inputs. This includes the maps that returned a complete tuple before, e.g. over one tuple. Without an expansion, they still return a tuple or named tuple.
+- Julia can infer the result type of maps with `Iterators.product` or `zip` if the inputs have a concrete element type, except for nested arrays that are expanded at several levels. The same holds for maps with the leaf type `Union{}` (for nested arrays, on Julia 1.12 or newer).
+- If the leaves of a later input have another type than `leaf`, they count with their own type: `map(+, Chart(Int), [[1, 2]], [[1.0, 2.0]])` returns a `Vector{Vector{Float64}}`. Before, results were converted as if all leaves had the type `leaf`, or the map threw an `InexactError`.
+- With an expansion, empty results have another element type. It is more precise with `Iterators.product` or `zip`: over a `Float64[]` and a vector of `Int`s, `Tuple{Float64, Int64}` instead of `Tuple{Real, Real}`. With other expansions, it can be `Any` if an input can hold `missing`.
+- With an expansion, a leaf type that is not in the first input throws an error for empty arrays too, as it does without an expansion.
 
 ### Fixed
+- An expansion can return more or fewer elements than the number of inputs for each call of the function. Before, with `square(x) = Iterators.product(x, x)`, `map(+, Chart(square), [1, 2])` returned `[1 1; 2 2]` instead of `[2 3; 3 4]`.
+- An expansion is read only once, so stateful iterators give the right pairs. Before, with `lazy(a, b) = zip(a, Iterators.Stateful(b))`, `map(tuple, Chart(lazy), [1, 2], [10, 20, 30, 40])` returned `[(1, 30), (2, 40)]` instead of `[(1, 10), (2, 20)]`.
+- Expansions work with nested arrays. Before, `Union{}` lost or mixed up values, and other leaf types threw an error or overflowed the stack if the inputs had different types.
+- Maps over empty tuples return an empty result instead of an error.
+- Leaf types that match arrays and also the elements of these arrays, e.g. `Any` for nested arrays, work for every function. Before, maps threw an error unless each result was an array. Results that are arrays are no longer converted: `map(x -> x .+ 1, Chart(Any), [[1, 2]])` returns a `Vector{Any}` that holds a `Vector{Int64}` (was a `Vector{Vector{Any}}`).
 - With an expansion, maps return every result if the first input is a tuple, or if all inputs are named tuples. Since 0.3.0, they returned at most as many as the first input has elements, without an error: `map(+, Chart(Iterators.product), (1, 2), (10, 20, 30))` gave 2 of the 6 sums. With fewer results than that, they threw an error.
 
 ## [0.4.1] - 2026-12-26

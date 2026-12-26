@@ -10,14 +10,12 @@
     y = map(f, C, x, x)
     @test y == x .+ x
 
-    C = Chart(MoreMaps.Sequential(), Union{}) # * Generic map. Must specify a leaf other than Union{} for type stability
-    @test_throws "return type" (@inferred map(identity, C, x))
-    @test map(identity, C, x) == x
+    C = Chart(MoreMaps.Sequential(), Union{}) # * Generic map
+    @test @inferred(map(identity, C, x)) == x
 
     # * Expand dims
     C = Chart(Iterators.product)
-    @test_throws "return type" (@inferred map(tuple, C, X(1:10), Y(1:10)))
-    y = map(tuple, C, X(1:10), Y(1:10))
+    y = @inferred map(tuple, C, X(1:10), Y(1:10))
     @test y == Iterators.product(1:10, 1:10) |> collect
 
     x = X(1:10)

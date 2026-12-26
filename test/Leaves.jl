@@ -15,7 +15,7 @@ end
     x = [[1:n for n in 1:NN] for NN in 1:5]
     y = [[extrema(1:n) for n in 1:NN] for NN in 1:5]
     C = MoreMaps.Chart(Union{})
-    @test map(extrema, C, x) !== y
+    @test map(extrema, C, x) != y
     C = MoreMaps.Chart(UnitRange)
-    @test map(extrema, C, x) !== y
+    @test map(extrema, C, x) == y
 end
