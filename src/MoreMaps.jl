@@ -155,7 +155,7 @@ order, since each is recognized by its type.
 - `backend`: how the elements are scheduled, e.g. [`Sequential`](@ref) or [`Threaded`](@ref)
 - `progress`: the progress logger, e.g. [`NoProgress`](@ref) or [`LogLogger`](@ref)
 - `expansion`: how several inputs are combined, e.g. `Iterators.product`; use it with the default
-  `leaf`
+  `leaf`. The result is an array, even if the inputs are tuples or named tuples
 
 A bare type is read as `leaf`, so write `Chart(Threaded())`, not `Chart(Threaded)`.
 """
@@ -208,6 +208,7 @@ leaf(C::Chart{L}) where {L} = L
 backend(C::Chart) = C.backend
 progress(C::Chart) = C.progress
 expansion(C::Chart) = C.expansion
+hasexpansion(::AbstractChart) = false
 hasexpansion(C::Chart{L, B, P, E}) where {L, B, P, E} = !(E <: NoExpansion)
 
 init_log!(C::Chart, N) = init_log!(progress(C), N, C) # * Specialized when defining a logger type
@@ -424,6 +425,7 @@ function Base.map(f, c::C, tp::Tuple{Vararg{Any, N}}, tps...) where {N, C <: Abs
     itr = collect(tp)
     itrs = map(collect, tps)
     out = map(f, c, itr, itrs...)
+    hasexpansion(c) && return out # Not one result per element of `tp`
     return NTuple{N, eltype(out)}(out)
 end
 
@@ -436,7 +438,9 @@ function Base.map(
     end
     itr = values(nt)
     itrs = map(values, nts)
-    return map(f, c, itr, itrs...) |> NamedTuple{names}
+    out = map(f, c, itr, itrs...)
+    hasexpansion(c) && return out
+    return NamedTuple{names}(out)
 end
 
 # * Component methods
