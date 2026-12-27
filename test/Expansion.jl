@@ -3,8 +3,7 @@
     y = 3:4
     f = identity
     C = Chart(Iterators.product)
-    @test_throws "return type" (@inferred map(f, C, x))
-    @test map(f, C, x) == map(f, x)
+    @test @inferred(map(f, C, x)) == map(f, x)
 
     f = +
     @test map(f, C, x, y) == [4 5; 5 6]
@@ -16,9 +15,8 @@
     y = @inferred map(f, C, x)
     @test y == map(f, x)
 
-    C = Chart(MoreMaps.Sequential(), Union{}) # * Generic map. Must specify a leaf other than Union{} for type stability
-    @test_throws "return type" (@inferred map(f, C, x))
-    @test map(f, C, x) == map(f, x)
+    C = Chart(MoreMaps.Sequential(), Union{}) # * Generic map
+    @test @inferred(map(f, C, x)) == map(f, x)
 end
 
 @testitem "Expansion of tuples" setup = [Setup] begin
@@ -62,4 +60,149 @@ end
     MoreMaps._map(f, ::CustomChart, xs...) = map(f, xs...)
     @test map(-, CustomChart(), x) === (-1, -2)
     @test map(-, CustomChart(), (a = 1, b = 2)) === (a = -1, b = -2)
+end
+
+@testitem "Expansion arguments" setup = [Setup] begin
+    using Dagger, DimensionalData, OhMyThreads, Polyester
+
+    square(x) = Iterators.product(x, x)
+    lazy(a, b) = zip(a, Iterators.Stateful(b)) # Can be read only once
+    sums(a, b) = ((x, y, x + y) for x in a, y in b)
+    firsts(a, b) = ((x,) for x in a, _ in b)
+    backends = [
+        Sequential(), Threaded(), Pmap(), Asyncmap(),
+        Daggermap(), OhMyThreaded(), Polyestered(),
+    ]
+    @testset "$(nameof(typeof(B)))" for B in backends
+        @test map(+, Chart(B, square), [1, 2]) == [2 3; 3 4]
+        @test map(+, Chart(B, square), (1, 2)) == [2 3; 3 4]
+        @test map(tuple, Chart(B, enumerate), ["a", "b"]) == [(1, "a"), (2, "b")]
+        @test map(tuple, Chart(B, sums), [1, 2], [10, 20]) == [(1, 10, 11) (1, 20, 21); (2, 10, 12) (2, 20, 22)]
+        @test map(tuple, Chart(B, firsts), [1, 2], [10, 20]) == [(1,) (1,); (2,) (2,)]
+        @test map(tuple, Chart(B, lazy), [1, 2], [10, 20, 30, 40]) == [(1, 10), (2, 20)]
+    end
+    @test dims(map(+, Chart(square), X(1:2))) == (X(1:2), X(1:2))
+
+    # * Elements that aren't tuples
+    @test map(-, Chart(reverse), [1, 2, 3]) == [-3, -2, -1]
+    @test map(-, Chart(transpose), [1, 2]) == transpose([-1, -2])
+    @test map(-, Chart(transpose), [1, 2]) isa typeof(transpose([1, 2]))
+    @test map(+, Chart((a, b) -> ([x, y] for x in a, y in b)), [1, 2], [10, 20]) == [11 21; 12 22]
+    @test map(+, Chart((a, b) -> CartesianIndices((a, b))), 1:2, 1:2) == [2 3; 3 4]
+
+    # * Any number of arguments, but the same for each call
+    @test_throws "same number of arguments" map(+, Chart(x -> [ntuple(identity, n) for n in x]), [1, 2])
+    @test map(+, Chart(square), Int[]) == zeros(Int, 0, 0)
+    @test map(+, Chart((a, b) -> Any[]), [1], [2]) == []
+end
+
+@testitem "Expansion stability" setup = [Setup] begin
+    using Dagger, DimensionalData, OhMyThreads, Polyester
+
+    x, y = [1, 2], [1.5, 2.5, 3.5]
+    C = Iterators.product
+    @testset "$(nameof(typeof(B)))" for B in [
+            Sequential(), Threaded(), Pmap(), Asyncmap(),
+            Daggermap(), OhMyThreaded(), Polyestered(),
+        ]
+        @test @inferred(map(+, Chart(B, C), x, y)) == x .+ y'
+        @test @inferred(map(+, Chart(B, C), X(1:2), Y(1:3))) == (1:2) .+ (1:3)'
+    end
+    @test @inferred(map(-, Chart(C), x)) == -x
+    @test @inferred(map(tuple, Chart(C), x, y, x)) == [(i, j, k) for i in x, j in y, k in x]
+    @test @inferred(map(+, Chart(C), (1, 2), (10, 20, 30))) == [11 21 31; 12 22 32]
+    @test @inferred(map(+, Chart(C), (a = 1, b = 2), (a = 10, b = 20))) == [11 21; 12 22]
+    @test @inferred(map(+, Chart(zip), x, y)) == [2.5, 4.5]
+    @test @inferred(map(+, Chart(Real, C), x, x)) == x .+ x'
+    @test map(tuple, Chart(C), (1, 2.5), x) == [(i, j) for i in (1, 2.5), j in x] # Types known only at run time
+end
+
+@testitem "Expansion of nested arrays" setup = [Setup] begin
+    using Dagger, OhMyThreads, Polyester
+
+    x = [[1, 2], [3, 4]]
+    y = [[5, 6], [7, 8]]
+    z = [[1.5, 2.5], [3.5, 4.5]]
+    outer(xs, ys) = [tuple.(a, b') for a in xs, b in ys]
+    P = Iterators.product
+    @testset "$(nameof(typeof(B)))" for B in [
+            Sequential(), Threaded(), Pmap(), Asyncmap(),
+            Daggermap(), OhMyThreaded(), Polyestered(),
+        ]
+        @test map(-, Chart(B, Union{}, P), x) == -x
+        @testset "$L" for L in (Union{}, Int)
+            @test map(tuple, Chart(B, L, P), x, y) == outer(x, y)
+            @test map(tuple, Chart(B, L, P), x, z) == outer(x, z)
+        end
+        @testset "$L" for L in (Vector{Int}, Vector, AbstractVector)
+            @test map(tuple, Chart(B, L, P), x, y) == [(a, b) for a in x, b in y]
+            @test map(tuple, Chart(B, L, P), x, z) == [(a, b) for a in x, b in z]
+            @test map((a, b) -> a .* b, Chart(B, L, P), x, z) == [a .* b for a in x, b in z]
+        end
+    end
+
+    C = Chart(Union{}, P)
+    @test map(+, C, [x], [y]) == fill([[a + b for a in i, b in j] for i in x, j in y], 1, 1)
+    @test map(tuple, C, [[1], [2, 3, 4]], [[5, 6]]) == outer([[1], [2, 3, 4]], [[5, 6]])
+    @test map(+, Chart(Union{}, zip), x, y) == x .+ y
+    @test map(+, C, x, [10, 20]) == [a .+ b for a in x, b in (10, 20)]
+    @test size.(map(+, C, x, [Int[]])) == fill((2, 0), 2, 1)
+    @test map(tuple, Chart(Vector{Int}, P), x, [10, 20]) == [(a, b) for a in x, b in (10, 20)]
+    @test_throws "not found" map(tuple, Chart(Vector{Int}, P), z, x) # The leaf is found in the first input
+end
+
+@testitem "Empty inputs" setup = [Setup] begin
+    using Dagger, OhMyThreads, Polyester
+    P = Iterators.product
+    for B in (Sequential(), Threaded(), Asyncmap(), Pmap(), Daggermap(), OhMyThreaded(), Polyestered())
+        @test map(sqrt, Chart(B), ()) === ()
+        @test map(sqrt, Chart(B, Union{}), ()) === ()
+        @test isempty(map(sqrt, Chart(B), Union{}[]))
+        @test size(map(+, Chart(B, Union{}, P), (1, 2), ())) == (2, 0)
+        @test size(map(+, Chart(B, P), (), (1, 2))) == (0, 2)
+        @test size(map(+, Chart(B, P), (1, 2), ())) == (2, 0)
+    end
+    x = Union{Missing, Int}[]
+    @test map(tuple, Chart(P), Int[], ["a"]) isa Matrix{Tuple{Int, String}}
+    @test map((a, b) -> a, Chart(P), x, 1:2) isa Matrix{Union{Missing, Int}}
+    @test map((a, b) -> b, Chart((a, b) -> [[i, j] for i in a, j in b]), Int[], 1:2) isa Matrix{Int}
+    g(x) = zip(abs(i) for i in x) # `eltype` is `Tuple{Any}`
+    @test map(identity, Chart(g), Int[]) isa Vector{Int}
+    @test map(identity, Chart(Int, g), Int[]) isa Vector{Int}
+    for C in (Chart(Int), Chart(Int, P)) # A leaf below the empty input
+        @test map(identity, C, Vector{Int}[]) isa Vector{Vector{Int}}
+    end
+end
+
+@testitem "Leaves of several types" setup = [Setup] begin
+    using Dagger, OhMyThreads, Polyester
+    x = [[1, 2], [3, 4]]
+    y = [[1.5, 2.5], [3.5, 4.5]]
+    for B in (Sequential(), Threaded(), Asyncmap(), Pmap(), Daggermap(), OhMyThreaded(), Polyestered())
+        for L in (Vector{Int}, Vector, Any) # Leaves of the first input
+            @test map(.+, Chart(B, L), x, y) == map(.+, x, y)
+        end
+        @test map(+, Chart(B, Int), x, y) == map(.+, x, y)
+        @test map(sum, Chart(B, Any), x) == [3, 7]
+        @test map(tuple, Chart(B, Any, Iterators.product), x, y) == [(i, j) for i in x, j in y]
+    end
+    @test @inferred(map(.+, Chart(Vector{Int}), x, y)) == map(.+, x, y)
+    for L in (Union{}, Int, Vector{Int}) # An input of element type `Any`
+        @test map(.+, Chart(L), x, Any[[1.5, 2.5], [3.5, 4.5]]) == map(.+, x, y)
+        @test map(.+, Chart(L), x, Any[[10, 20], [30, 40]]) isa Vector{Vector{Int}}
+    end
+    @test_throws "not found" map(tuple, Chart(Matrix{Int}), x, x)
+    for L in (Matrix{Int}, Union{Int, Matrix{Int}}) # The expansion makes such matrices
+        @test_throws "Leaf type" map(*, Chart(L, Iterators.product), x, x)
+    end
+    @test_throws "Leaf type" map(tuple, Chart(Matrix{Int}, Iterators.product), [Int[]], [Int[]])
+    for C in (Chart(Vector), Chart(Vector, Iterators.product)) # A leaf that contains leaves
+        @test map(length, C, [[[1, 2]], [[3], [4]]]) == [1, 2]
+    end
+    for C in (Chart(Union{}), Chart(Union{}, Iterators.product))
+        @test map(identity, C, [[1], ["a"]]) == [[1], ["a"]]
+    end
+    n = 2^24 + 1 # Not a `Float32`
+    f(_, y) = y isa Int ? y : 0.0f0
+    @test map(f, Chart(Union{}, zip), [[[1]], [["a"]]], [[[n]], [[2]]]) == [[[n]], [[2]]]
 end

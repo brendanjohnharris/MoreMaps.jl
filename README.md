@@ -44,7 +44,7 @@ A `Chart` has the following fields:
 - `backend`: Specifies the execution backend
 - `progress`: Configures the progress logging behavior
 - `leaf`: Defines the element type where recursion terminates, for mapping nested arrays
-- `expansion`: Determines the expansion strategy (e.g. Cartesian product)
+- `expansion`: Determines how several inputs are combined: a function of the inputs that returns the arguments for each call, e.g. `Iterators.product`
 
 A chart can be constructed using keywords or arbitrary-order positional arguments. The default `Chart()` reproduces `Base.map()`, and is constructed as:
 

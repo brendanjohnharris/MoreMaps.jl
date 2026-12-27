@@ -154,8 +154,10 @@ order, since each is recognized by its type.
   element of the outer array
 - `backend`: how the elements are scheduled, e.g. [`Sequential`](@ref) or [`Threaded`](@ref)
 - `progress`: the progress logger, e.g. [`NoProgress`](@ref) or [`LogLogger`](@ref)
-- `expansion`: how several inputs are combined, e.g. `Iterators.product`; use it with the default
-  `leaf`. The result is an array, even if the inputs are tuples or named tuples
+- `expansion`: how several inputs are combined, e.g. `Iterators.product`; a function that takes the
+  inputs and returns an iterator over tuples, each with the arguments of one call of `f`. The
+  result is an array, even if the inputs are tuples or named tuples. With a `leaf` other than the
+  default, nested arrays are expanded at each level, down to the leaves of the first input
 
 A bare type is read as `leaf`, so write `Chart(Threaded())`, not `Chart(Threaded)`.
 """
@@ -299,6 +301,7 @@ function nsimilar(
         ::Type{In}, ::Type{Out},
         x::AbstractArray{<:AbstractArray{<:In}}
     ) where {In, Out}
+    _is_leaf(typeof(x), In) && return similar(x, Out) # Leaves can contain leaves, e.g. with `Any`
     return [nsimilar(In, Out, y) for y in x]
 end
 function nsimilar(
@@ -315,6 +318,7 @@ function nsimilar(
         In,
         Out,
     }
+    _is_leaf(typeof(x), In) && return similar(x, Out) # Leaves can contain leaves, e.g. with `Any`
     return [nsimilar(In, Out, y) for y in x]
 end
 function nsimilar(
@@ -348,15 +352,15 @@ end
 #     return map(y -> nsimilar(inleaf, outleaf, y), x)
 # end
 
-# * Expansions
-function expand(C::Chart{L, B, P, E}, itrs) where {L, B <: Backend, P, E <: NoExpansion}
-    return itrs
-end
-function expand(C::Chart{L, B, P, E}, itrs) where {L, B <: Backend, P, E}
-    out = expand(expansion(C), L, itrs)
-    return map(eachindex(itrs)) do i
-        map(Base.Fix2(getindex, i), out)
-    end |> Tuple
+# The type of the elements of `B` that are mapped together with the leaves of `A`, as `views`
+argtype(::Type{All}, ::Type{A}, ::Type{B}, views) where {A, B} = eltype(B)
+function argtype(::Type{L}, ::Type{A}, ::Type{B}, views) where {L, A, B}
+    E, T = eltype(A), eltype(B)
+    !(E <: L) && E <: AbstractArray && return argtype(L, E, T, views)
+    T <: L && return L
+    isempty(views) && return T
+    (E <: L || isconcretetype(E)) && isconcretetype(T) && return T
+    return all(v -> v[] isa L, views) ? L : eltype(eltype(views)) # The types don't tell, e.g. with `Any`
 end
 
 function preallocate(C, f, itrs)
@@ -366,15 +370,11 @@ function preallocate(C, f, itrs)
     xs = map(Base.Fix2(nviews, idxs), itrs)
 
     # * Preallocate output
-    if leaf(C) === Union{} # This option is NOT type stable... yet.
-        T = Core.Compiler.return_type(f, Tuple{map(eltype ∘ eltype, xs)...})
-    elseif leaf(C) === All # Stable; regular map
-        T = Core.Compiler.return_type(f, Tuple{map(eltype, itrs)...}) # Not `first`: wrong for empty or mixed-type inputs
-    else # Stable
-        T = Core.Compiler.return_type(f, NTuple{length(itrs), leaf(C)})
-    end
+    # The types of the arguments, not of the first ones: wrong for empty or mixed-type inputs
+    Ts = map((itr, x) -> argtype(leaf(C), typeof(first(itrs)), typeof(itr), x), itrs, xs)
+    T = Base.promote_op(f, Ts...) # Also accepts `Union{}`, the element type of `()`
 
-    if leaf(C) !== All && !sniff_leaf(leaf(C), typeof(first(itrs)))
+    if !(leaf(C) in (All, Union{})) && !sniff_leaf(leaf(C), typeof(first(itrs)))
         throw(ArgumentError("Leaf type $(leaf(C)) not found in input of type $(typeof(first(itrs)))"))
     end
     out = nsimilar(leaf(C), T, first(itrs))
