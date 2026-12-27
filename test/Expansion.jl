@@ -69,6 +69,8 @@ end
     lazy(a, b) = zip(a, Iterators.Stateful(b)) # Can be read only once
     sums(a, b) = ((x, y, x + y) for x in a, y in b)
     firsts(a, b) = ((x,) for x in a, _ in b)
+    adjacent(x) = ((x[1], x[2]), (x[2], x[3]))
+    x = [1, 2, 3]
     backends = [
         Sequential(), Threaded(), Pmap(), Asyncmap(),
         Daggermap(), OhMyThreaded(), Polyestered(),
@@ -80,7 +82,10 @@ end
         @test map(tuple, Chart(B, sums), [1, 2], [10, 20]) == [(1, 10, 11) (1, 20, 21); (2, 10, 12) (2, 20, 22)]
         @test map(tuple, Chart(B, firsts), [1, 2], [10, 20]) == [(1,) (1,); (2,) (2,)]
         @test map(tuple, Chart(B, lazy), [1, 2], [10, 20, 30, 40]) == [(1, 10), (2, 20)]
+        @test map(+, Chart(B, adjacent), x) == [3, 5]
     end
+    @test map(+, Chart(NamedTuple{(:a, :b)} ∘ adjacent), x) == [3, 5]
+    @test sort(map(+, Chart(Set ∘ adjacent), x)) == [3, 5]
     @test dims(map(+, Chart(square), X(1:2))) == (X(1:2), X(1:2))
 
     # * Elements that aren't tuples
@@ -92,6 +97,8 @@ end
 
     # * Any number of arguments, but the same for each call
     @test_throws "same number of arguments" map(+, Chart(x -> [ntuple(identity, n) for n in x]), [1, 2])
+    @test_throws "same number of arguments" map(+, Chart(x -> ((x[1],), (x[2], x[3]))), x)
+    @test map(+, Chart(_ -> ()), x) == []
     @test map(+, Chart(square), Int[]) == zeros(Int, 0, 0)
     @test map(+, Chart((a, b) -> Any[]), [1], [2]) == []
 end
@@ -131,6 +138,7 @@ end
         ]
         @test map(-, Chart(B, Union{}, P), x) == -x
         @testset "$L" for L in (Union{}, Int)
+            @test map(+, Chart(B, L, Tuple ∘ zip), x, y) == x .+ y
             @test map(tuple, Chart(B, L, P), x, y) == outer(x, y)
             @test map(tuple, Chart(B, L, P), x, z) == outer(x, z)
         end

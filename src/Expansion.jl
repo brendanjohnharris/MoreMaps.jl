@@ -8,6 +8,7 @@ them is an array, but not a leaf of type `L`, they are expanded in turn.
 function expand(f::Function, ::Type{L}, itrs::Tuple) where {L}
     itr = f(itrs...)
     itr isa AbstractArray{<:Number} && return (map(identity, itr),) # `transpose` can't hold tuples
+    itr isa Union{Tuple, NamedTuple, AbstractSet, AbstractDict} && (itr = collect(itr)) # `map` gives no array for these
     calls = map(itr) do args # Read once: an iterator can be stateful
         t = Tuple(args)
         isleaf(L, t) && return t
