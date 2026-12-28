@@ -12,6 +12,7 @@
 ### Fixed
 - An expansion can return more or fewer elements than the number of inputs for each call of the function. Before, with `square(x) = Iterators.product(x, x)`, `map(+, Chart(square), [1, 2])` returned `[1 1; 2 2]` instead of `[2 3; 3 4]`.
 - An expansion is read only once, so stateful iterators give the right pairs. Before, with `lazy(a, b) = zip(a, Iterators.Stateful(b))`, `map(tuple, Chart(lazy), [1, 2], [10, 20, 30, 40])` returned `[(1, 30), (2, 40)]` instead of `[(1, 10), (2, 20)]`.
+- An expansion can return any iterator, including tuples, named tuples and sets. Before, `map(+, Chart(x -> ((x[1], x[2]), (x[2], x[3]))), [1, 2, 3])` threw a `MethodError` instead of returning `[3, 5]`.
 - Expansions work with nested arrays. Before, `Union{}` lost or mixed up values, and other leaf types threw an error or overflowed the stack if the inputs had different types.
 - Maps over empty tuples return an empty result instead of an error.
 - Leaf types that match arrays and also the elements of these arrays, e.g. `Any` for nested arrays, work for every function. Before, maps threw an error unless each result was an array. Results that are arrays are no longer converted: `map(x -> x .+ 1, Chart(Any), [[1, 2]])` returns a `Vector{Any}` that holds a `Vector{Int64}` (was a `Vector{Vector{Any}}`).
