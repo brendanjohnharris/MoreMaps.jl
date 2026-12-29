@@ -246,3 +246,40 @@ end
         end
     end
 end
+
+@testitem "As fast as Base for elements of 100 µs" setup = [Setup] begin
+    function spin(i)
+        t = time_ns() + 100_000
+        while time_ns() < t
+        end
+        return i
+    end
+    function threaded(f, x)
+        out = similar(x)
+        Threads.@threads for i in eachindex(x)
+            out[i] = f(x[i])
+        end
+        return out
+    end
+    function ratio(base, ours; limit = 1.5) # Best times so far; tries again if the machine was busy
+        base(), ours()
+        b = o = Inf
+        for _ in 1:20
+            b, o = min(b, @elapsed base()), min(o, @elapsed ours())
+            o < limit * b && break
+        end
+        return o / b
+    end
+    x = collect(1:100)
+    quiet = QualityLogger(; io = devnull)
+    with_logger(NullLogger()) do
+        @testset "$(nameof(typeof(P)))" for P in (NoProgress(), LogLogger(0), CallbackLogger(identity), quiet)
+            @test ratio(() -> map(spin, x), () -> map(spin, Chart(P), x)) < 1.5
+            @test ratio(() -> threaded(spin, x), () -> map(spin, Chart(Threaded(), P), x)) < 1.5
+            @test ratio(() -> asyncmap(spin, x), () -> map(spin, Chart(Asyncmap(), P), x)) < 1.5
+            @test ratio(() -> pmap(spin, x), () -> map(spin, Chart(Pmap(), P), x)) < 1.5
+        end
+        late = CallbackLogger(_ -> spin(0)) # The check itself must notice a slow map
+        @test ratio(() -> map(spin, x), () -> map(spin, Chart(late), x)) > 1.5
+    end
+end
