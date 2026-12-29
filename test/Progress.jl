@@ -650,3 +650,56 @@ end
         rmprocs(w)
     end
 end
+
+@testitem "Reuse loggers after errors" setup = [Setup] begin
+    loggers = (CallbackLogger(identity), QualityLogger(; io = devnull), Monitor())
+    C = Chart(CompositeLogger(loggers))
+    @test_throws "mapped" map(_ -> error("mapped"), C, 1:3)
+    @test isempty(MoreMaps._active)
+
+    started = Channel{Nothing}(Inf)
+    t = @async map(_ -> (put!(started, nothing); sleep(0.05)), C, 1:200)
+    take!(started)
+    schedule(t, InterruptException(); error = true)
+    @test timedwait(() -> istaskdone(t), 5) == :ok
+    @test istaskfailed(t)
+    @test isempty(MoreMaps._active)
+
+    p, q, m = loggers
+    @test map(identity, C, 1:2) == 1:2
+    @test (p.total, p.done, q.total, q.done, m.n) == (2, 2, 2, 2, 2)
+end
+
+@testitem "One logger twice in a composite" setup = [Setup] begin
+    seen = Int[]
+    p = CallbackLogger(e -> push!(seen, e.i))
+    @test map(identity, CompositeLogger(p, p), 1:3) == 1:3
+    @test seen == [1, 1, 2, 2, 3, 3]
+    @test p.done == p.total == 3
+    @test isempty(MoreMaps._active)
+end
+
+@testitem "Many overlapping maps on one logger" setup = [Setup] begin
+    p = LogLogger(0)
+    t = @async with_logger(NullLogger()) do
+        [map(i -> sum(map(identity, p, 1:i)), Chart(Threaded()), 1:20) for _ in 1:50]
+    end
+    status = timedwait(() -> istaskdone(t), 30)
+    @test status == :ok
+    if status == :ok
+        @test all(==(cumsum(1:20)), fetch(t))
+        @test p.current[] == p.total in 1:20
+        @test isempty(MoreMaps._active)
+    end
+end
+
+@testitem "Locks with concurrent callbacks" setup = [Setup] begin
+    using OhMyThreads
+    for B in (Threaded(), Asyncmap(), OhMyThreaded()), cb in (identity, _ -> sleep(0.001))
+        lck = ReentrantLock()
+        t = @async map(i -> lock(() -> i, lck), Chart(B, CallbackLogger(cb)), 1:20)
+        status = timedwait(() -> istaskdone(t), 10)
+        @test status == :ok
+        status == :ok && @test fetch(t) == 1:20
+    end
+end

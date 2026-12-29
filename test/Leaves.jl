@@ -128,3 +128,24 @@ end
     end
     @test map(f, Chart(Int), x, [Any[10], Any[20]]) == [[11], [22]]
 end
+
+@testitem "Narrow uneven containers" setup = [Setup] begin
+    using DimensionalData
+    C = Chart(Int)
+    y = map(+, C, AbstractVector{Int}[1:2, [3]], [Any[1, 2], Any[3]])
+    @test y == [[2, 4], [6]]
+    @test y isa Vector{Vector{Int}}
+    y = map(+, C, [[Int[], [1]], Vector{Int}[]], [[Any[], Any[1]], []])
+    @test y == [[Int[], [2]], Vector{Int}[]]
+    @test y isa Vector{Vector{Vector{Int}}}
+    x = DimArray([1, 2], X(3:4))
+    y = only(map(+, C, [x], [Any[3, 4]]))
+    @test y == map(+, C, x, [3, 4])
+    @test dims(y) == dims(x)
+    @test map((a, b) -> nothing, C, [1, 2], Any[3, 4]) isa Vector{Nothing}
+    @test map(+, C, (1, 2), Any[3, 4]) === (4, 6)
+
+    # The type depends on the results, so Julia can only infer the two options
+    T = Base.promote_op(map, typeof(+), typeof(C), Vector{Int}, Vector{Any})
+    @test Vector{Int} <: T <: Union{Vector{Any}, Vector{Int}}
+end

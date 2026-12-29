@@ -267,17 +267,23 @@ end
     @test n[] == 3
 end
 
-@testitem "Offset range expansions" setup = [Setup] begin
-    r = Base.IdentityUnitRange(2:3)
-    for (f, y) in ((Iterators.product, 1:2), (zip, r))
-        rows = try
-            collect(f(r, y))
-        catch e
-            e isa MethodError && e.f === similar || rethrow()
-            # Without offset array support, follow collect instead of dropping the axes.
-            @test_throws MethodError map(+, Chart(f), r, y)
-            continue
-        end
+@testitem "Offset axes" setup = [Setup] begin
+    using OffsetArrays
+    x = OffsetArray([1, 2, 3], -1:1)
+    for B in (Sequential(), Threaded(), Asyncmap())
+        y = map(-, Chart(B), x)
+        @test y == -x
+        @test axes(y) == axes(x)
+    end
+    @test map(+, Chart(Int), x, OffsetArray(Any[1, 2, 3], -1:1)) == 2x
+    @test only(map(-, Chart(Int), [x])) == -x
+    m = OffsetArray([1 2; 3 4], 0:1, 2:3)
+    @test map(-, Chart(), m) == -m
+    @test_throws BoundsError map(+, Chart(), x, [1, 2, 3])
+
+    r = Base.IdentityUnitRange(2:3) # A range, but its axes don't start at 1
+    for (f, y) in ((Iterators.product, 1:2), (Iterators.product, x), (zip, r))
+        rows = collect(f(r, y))
         z = map(+, Chart(f), r, y)
         @test axes(z) == axes(rows)
         @test z == map(sum, rows)

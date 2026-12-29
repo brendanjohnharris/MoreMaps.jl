@@ -10,8 +10,8 @@ function expand(f::Function, ::Type{L}, itrs::Tuple) where {L}
     if itr isa AbstractArray{<:Union{Missing, Number}}
         return (map(identity, itr),) # Transposed columns can't hold tuples
     elseif itr isa AbstractMatrix && !isconcretetype(eltype(itr))
-        itr = map(identity, itr) # Materialize once to resolve a possible scalar column
-        eltype(itr) <: Union{Missing, Number} && return (itr,)
+        itr = map(identity, itr) # Read once; before Julia 1.11, the type of an adjoint can stay `Any`
+        !isempty(itr) && all(x -> x isa Union{Missing, Number}, itr) && return (itr,)
     end
     if itr isa PlainRows && isconcretetype(eltype(itr))
         E = fieldtype(eltype(itr), 1)

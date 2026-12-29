@@ -473,16 +473,19 @@ function preallocate(C, f, inputs)
     if !(L in (All, Union{})) && !sniff_leaf(L, a)
         throw(ArgumentError("Leaf type $L not found in input of type $(typeof(a))"))
     end
+    T, S = outtypes(L, f, a, itrs, xs)
+    return nsimilar(L, T, a), idxs, xs, T, S
+end
+
+# The inferred type of the results, and a narrower one to try once they are known. `L` is a type
+# parameter, since closures over a type held in a variable aren't inferred before Julia 1.12.
+function outtypes(::Type{L}, f::F, a, itrs, xs) where {L, F}
     Ts = map((itr, v) -> argtype(L, a, itr, v), itrs, xs)
     T = Base.promote_op(f, Ts...)
-    out = nsimilar(L, T, a)
-    S = Union{}
-    if !(L in (All, Union{})) && !isconcretetype(T) && length(Ts) > 1
-        # Only ambiguous columns could also have matched the leaf type.
-        args = map(t -> typeintersect(t, L) === Union{} ? t : L, Base.tail(Ts))
-        S = Base.promote_op(f, first(Ts), args...)
-    end
-    return out, idxs, xs, T, S
+    (L === All || L === Union{} || isconcretetype(T) || length(Ts) == 1) && return T, Union{}
+    # Only ambiguous columns could also have matched the leaf type.
+    args = map(t -> typeintersect(t, L) === Union{} ? t : L, Base.tail(Ts))
+    return T, Base.promote_op(f, first(Ts), args...)
 end
 
 function _map(f, c::C, args...; kwargs...) where {C <: AbstractChart}

@@ -213,3 +213,36 @@ end
     z = @inferred map(+, Chart(), x, y)
     @test z == _z
 end
+
+@testitem "As Base.map for every backend, logger and leaf" setup = [Setup] begin
+    using OffsetArrays, OhMyThreads, Polyester
+    struct AnyWrapper <: AbstractVector{Any} # Only the instance knows its element type
+        data::Vector
+    end
+    Base.size(x::AnyWrapper) = size(x.data)
+    Base.getindex(x::AnyWrapper, i::Int) = x.data[i]
+    Base.eltype(x::AnyWrapper) = eltype(x.data)
+
+    flat = [
+        (+, [1, 2], [3, 4], Int), (+, [1, 2], Any[3, 4], Int), (+, [1, 2], Any[3, 4.5], Any),
+        (+, [1, 2], Union{Missing, Int}[3, missing], Union{Missing, Int}), (+, [1, 2], AnyWrapper([3, 4]), Int),
+        (+, [1 2; 3 4], [5 6; 7 8], Int), (+, Int[], Int[], Int),
+        (+, OffsetArray([1, 2], 0:1), OffsetArray([3, 4], 0:1), Int),
+    ]
+    loggers = (NoProgress(), LogLogger(0), CallbackLogger(identity), QualityLogger(; io = devnull))
+    loggers = (loggers..., CompositeLogger(loggers[2:end])) # Shared by all maps below
+    with_logger(NullLogger()) do
+        for B in (Sequential(), Threaded(), Asyncmap(), Pmap(), OhMyThreaded(), Polyestered()), P in loggers
+            B isa Polyestered && !(P isa NoProgress) && continue # Not supported
+            for (f, x, y, T) in flat, L in (Int, Union{}, MoreMaps.All)
+                z = map(f, Chart(L, B, P), x, y)
+                @test isequal(z, map(f, x, y))
+                @test axes(z) == axes(x)
+                L === Int && @test eltype(z) == T
+            end
+            @test map(+, Chart(Int, B, P), (1, 2), (3, 4)) === (4, 6)
+            @test isequal(map(-, Chart(Int, B, P), [[1, 2], Int[]]), [[-1, -2], Int[]])
+            @test map(+, Chart(Int, B, P, Iterators.product), [1, 2], Any[3, 4]) == [4 5; 5 6]
+        end
+    end
+end
