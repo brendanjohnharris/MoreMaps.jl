@@ -12,9 +12,12 @@ single `NamedTuple` with fields:
 - `y`: the value produced for element `i`
 - `elapsed`: seconds since the map started
 
-The callback always runs on the driver process (on the logger's consumer task), so it can
-safely mutate driver-local state even under distributed backends. It must not throw: an error
-ends the logging task, and if more than about 256 elements remain, the map never returns.
+The callback runs on the driver, one call at a time per map. Concurrent maps can call it
+at the same time. Protect any state they share. A callback error propagates to the caller.
+
+`Sequential` runs the callback in the calling task before computing the next element.
+Waiting for a later element of the same sequential map deadlocks. Concurrent backends
+use a bounded queue. Avoid waiting for future reports in a callback.
 
 ## Usage
 
@@ -44,7 +47,7 @@ use [`QualityLogger`](@ref)-style worker-side scoring instead.
 See also: [`MoreMaps.LogLogger`](@ref), [`MoreMaps.CompositeLogger`](@ref), [`MoreMaps.Chart`](@ref)
 """
 mutable struct CallbackLogger <: ChannelProgress
-    callback::Function # Only invoked on the driver's consumer task
+    callback::Function
     total::Int
     done::Int
     started_at::Float64
@@ -65,21 +68,23 @@ function Serialization.serialize(s::Serialization.AbstractSerializer, P::Callbac
     return
 end
 
-function init_log!(P::CallbackLogger, total)
+_fork(P::CallbackLogger) = CallbackLogger(P.callback)
+function _save!(P::CallbackLogger, job)
+    P.total, P.done, P.started_at = job.total, job.done, job.started_at
+    return P.channel, P.consumer = job.channel, job.consumer
+end
+
+function init_log!(P::CallbackLogger, total, C = nothing)
     P.total = total
     P.done = 0
     P.started_at = time()
-    ch = _open_channel!(P, Any)
-    return P.consumer = @async while true
-        v = take!(ch)
-        v === nothing && break
-        (i, y) = v
-        P.done += 1
-        P.callback((; i, done = P.done, total = P.total, y, elapsed = time() - P.started_at))
-    end
+    return _listen!(P, C, Any, nothing)
 end
 
-log_log!(P::CallbackLogger, i, y) = _report!(P, (i, y))
-log_log!(P::CallbackLogger, i) = _report!(P, (i, nothing))
+function _update!(P::CallbackLogger, (i, y))
+    P.done += 1
+    return P.callback((; i, done = P.done, total = P.total, y, elapsed = time() - P.started_at))
+end
 
-close_log!(P::CallbackLogger) = _close_consumer!(P, nothing)
+log_log!(P::CallbackLogger, i, y = nothing) = _emit!(P, (i, y))
+close_log!(P::CallbackLogger) = _finish!(P, nothing)

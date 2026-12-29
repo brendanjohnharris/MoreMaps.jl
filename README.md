@@ -70,7 +70,15 @@ y = map(sqrt, C, x)
 y == map(sqrt, x) # Default behavior reproduces Base.map
 ```
 
-The output element type is inferred from `f` and the input element types: `map(identity, Chart(), Any[1, 2.5])` returns a `Vector{Any}`, where `Base.map` narrows to `Vector{Real}`.
+MoreMaps infers the output element type from the function and input types.
+With a leaf type and an abstract later input, it can narrow the completed result.
+For example, `map(+, Chart(Int), [1, 2], Any[10, 20])` gives a `Vector{Int}`.
+A fractional or missing result can keep the wider type. Without a leaf type,
+`map(identity, Chart(), Any[1, 2.5])` gives a `Vector{Any}`.
+
+An expansion returns one row per call. Tuples and other iterables supply all their elements.
+Dictionaries with integer keys supply values in key order. For a row with indexing only, the
+number of arguments comes from its length or, if unavailable, the number of inputs.
 
 ## Backends
 
@@ -96,7 +104,12 @@ The output element type is inferred from `f` and the input element types: `map(i
 - `CallbackLogger`: Calls a user function per completed element (a programmatic sink)
 - `CompositeLogger`: Forwards progress events to multiple child loggers
 
-Maps that run at the same time, e.g. in an outer `Asyncmap`, can interrupt each other when a logger reports. Give each its own logger (or they can hang) and work buffers (or results can be wrong).
+Built-in loggers show the current map's state. Overlapping or nested maps have
+separate counters. After all maps finish, the logger shows the last one to finish.
+
+`Sequential` runs callbacks between elements in the calling task. Waiting for a later
+element of the same map deadlocks. IO or a callback that waits can let other tasks
+run. Use separate work buffers and protect callback state shared across maps.
 
 ## Monitoring
 
@@ -115,7 +128,7 @@ backends the allocation counters cover the driver process only.
 ## Leaf types
 
 - `MoreMaps.All`: Matches all element types; maps over each element of the root array
-- `Union{}`: Matches no element types; always recurses to the last non-iterable type
+- `Union{}`: Matches no element types; recurses through arrays to each non-array element
 - Specific types: Recurse until the first element of a given type is found
 
 # Related packages
@@ -243,7 +256,7 @@ A progress logger is a subtype of `MoreMaps.Progress`. To add a new logger `MyLo
     - `MoreMaps.log_log!(P::MyLogger, i::Int, y)`: receive the produced value (e.g. for `QualityLogger`-style scoring). The default forwards to the two-argument form.
     - `MoreMaps.init_log!(P::MyLogger, total::Int, C::Chart)`: receive the Chart for richer summaries. The default forwards to the two-argument form.
 
-3.  If the logger ships events over a `RemoteChannel` to a driver-side consumer `Task`, subtype `MoreMaps.ChannelProgress` instead of `MoreMaps.Progress` and name the fields `channel` and `consumer`: this provides `MoreMaps._open_channel!(P, T)`, `MoreMaps._report!(P, event)` (sends an event, and lets the consumer run if it is tied to the same thread), `MoreMaps._close_consumer!(P, sentinel)`, and a `Serialization.serialize` method that nulls the consumer so the logger can cross worker boundaries (see `LogLogger.jl` or `CallbackLogger.jl` for the pattern).
+3.  If the logger ships events over a `RemoteChannel` to a driver-side consumer `Task`, subtype `MoreMaps.ChannelProgress` instead of `MoreMaps.Progress` and name the fields `channel` and `consumer`: this provides `MoreMaps._open_channel!(P, T)`, `MoreMaps._report!(P, event)` (sends an event, and lets the consumer run if it is tied to the same thread), `MoreMaps._close_consumer!(P, sentinel)`, and a `Serialization.serialize` method that nulls the consumer so the logger can cross worker boundaries. Custom loggers manage their own state. Use a separate instance for each concurrent map unless your logger supports sharing.
 
 ## Shared helpers
 

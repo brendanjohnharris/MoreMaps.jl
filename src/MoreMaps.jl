@@ -71,6 +71,48 @@ function _close_consumer!(P::ChannelProgress, sentinel) # in-band close signal, 
     return
 end
 
+# A sequential map handles its own events. Concurrent producers share a driver task.
+function _listen!(P, C, T, sentinel, logger = P)
+    ch = _open_channel!(P, T)
+    if C !== nothing && backend(C) isa Sequential
+        return P.consumer = current_task()
+    end
+    return P.consumer = @async begin
+        failure = nothing
+        while true
+            event = take!(ch)
+            event === sentinel && break
+            failure === nothing || continue # Drain even after a callback fails
+            try
+                _update!(logger, event)
+            catch e
+                failure = Some(e)
+            end
+        end
+        failure
+    end
+end
+
+function _emit!(P, event, logger = P)
+    if P.consumer === current_task()
+        _update!(logger, event)
+    else
+        _report!(P, event)
+    end
+    return
+end
+
+function _finish!(P, sentinel)
+    if P.consumer === current_task()
+        P.consumer = nothing
+        return
+    end
+    put!(P.channel::RemoteChannel, sentinel)
+    failure = fetch(P.consumer::Task)
+    failure === nothing || throw(something(failure))
+    return
+end
+
 # Tasks are not serializable; null the consumer when shipping a logger to workers.
 function Serialization.serialize(s::Serialization.AbstractSerializer, P::T) where {T <: ChannelProgress}
     Serialization.serialize_cycle(s, P) && return
@@ -109,10 +151,38 @@ export ProgressLogger
 mutable struct TermLogger <: ChannelProgress # ? See extension for methods
     nlogs::Int
     Progress::Any
+    job::Any
+    active::Base.RefValue{Int}
+    lck::ReentrantLock
     channel::Union{Nothing, RemoteChannel{Channel{Bool}}}
     consumer::Union{Nothing, Task}
 end
 export TermLogger
+
+# The first map updates the visible logger. Only overlapping maps need private state.
+const _state_lock = ReentrantLock()
+const _active = Base.IdSet{Progress}()
+const JobLogger = Union{CallbackLogger, LogLogger, QualityLogger, TermLogger, Monitor}
+_job(P::Progress) = P # Custom loggers manage their own state
+_publish!(P::Progress, job) = nothing
+function _job(P::JobLogger)
+    return @lock _state_lock begin
+        P in _active && return _fork(P)
+        push!(_active, P)
+        P
+    end
+end
+
+function _publish!(P::JobLogger, job)
+    @lock _state_lock begin
+        if P === job
+            delete!(_active, P)
+        elseif P ∉ _active # The visible map finished first
+            _save!(P, job)
+        end
+    end
+    return
+end
 
 """
     NoProgress()
@@ -155,8 +225,9 @@ order, since each is recognized by its type.
 - `backend`: how the elements are scheduled, e.g. [`Sequential`](@ref) or [`Threaded`](@ref)
 - `progress`: the progress logger, e.g. [`NoProgress`](@ref) or [`LogLogger`](@ref)
 - `expansion`: how several inputs are combined, e.g. `Iterators.product`; a function that takes the
-  inputs and returns an iterator over tuples, each with the arguments of one call of `f`. The
-  result is an array, even if the inputs are tuples or named tuples. With a `leaf` other than the
+  inputs and returns rows of arguments, one per call of `f`. Rows can be tuples, other
+  iterables or values indexed from 1. The result is an array, even if the inputs are tuples
+  or named tuples. With a `leaf` other than the
   default, nested arrays are expanded at each level, down to the leaves of the first input
 
 A bare type is read as `leaf`, so write `Chart(Threaded())`, not `Chart(Threaded)`.
@@ -237,7 +308,15 @@ function nindices(
     )
     indices_found = Vector{NTuple{N, Int} where {N}}()
 
-    for (i, elem) in enumerate(arr)
+    E = eltype(arr)
+    if E <: leaf_type || typeintersect(E, AbstractArray) === Union{} # No need to read the leaves
+        for i in firstindex(arr):lastindex(arr)
+            push!(indices_found, (current_path..., i))
+        end
+        return indices_found
+    end
+
+    for (i, elem) in zip(firstindex(arr):lastindex(arr), arr)
         new_path = (current_path..., i)
 
         if isa(elem, AbstractArray) && !isa(elem, leaf_type)
@@ -256,6 +335,7 @@ function nviews(x, indices)
     return map(Base.Fix1(nview, x), indices)
 end
 
+sniff_leaf(L, x) = eltype(x) <: L || sniff_leaf(L, eltype(x))
 function sniff_leaf(::Type{L}, ::Type{T}) where {L, T}
     if _is_leaf(T, L)
         return true
@@ -270,7 +350,15 @@ end
 Construct a similar nested array to `x` with new leaves of type outleaf, for original leaves of type inleaf
 """
 function nsimilar(inleaf::Type{In}, outleaf::Type{Out}, x::T) where {In, Out, T}
-    if _is_leaf(T, In)
+    if In === Union{} && !(eltype(x) <: AbstractArray) && typeintersect(eltype(x), AbstractArray) !== Union{}
+        any(y -> y isa AbstractArray, x) || return similar(x, Out)
+        out = similar(x, Any) # A scalar and a nested result can be siblings
+        for i in eachindex(x)
+            y = x[i]
+            y isa AbstractArray && (out[i] = nsimilar(In, Out, y))
+        end
+        return out
+    elseif eltype(x) <: In || _is_leaf(T, In)
         return similar(x, outleaf)
     else
         return map(y -> nsimilar(inleaf, outleaf, y), x)
@@ -352,34 +440,49 @@ end
 #     return map(y -> nsimilar(inleaf, outleaf, y), x)
 # end
 
-# The type of the elements of `B` that are mapped together with the leaves of `A`, as `views`
-argtype(::Type{All}, ::Type{A}, ::Type{B}, views) where {A, B} = eltype(B)
-function argtype(::Type{L}, ::Type{A}, ::Type{B}, views) where {L, A, B}
-    E, T = eltype(A), eltype(B)
-    !(E <: L) && E <: AbstractArray && return argtype(L, E, T, views)
-    T <: L && return L
-    isempty(views) && return T
-    (E <: L || isconcretetype(E)) && isconcretetype(T) && return T
-    return all(v -> v[] isa L, views) ? L : eltype(eltype(views)) # The types don't tell, e.g. with `Any`
+# Follow the first input's nesting. Views tell us the inner eltypes of abstract containers.
+argtype(::Type{All}, a, b, views) = eltype(b)
+function argtype(::Type{L}, a, b, views) where {L}
+    E, T = eltype(a), eltype(b)
+    if !(E <: L) && E <: AbstractArray
+        T === Union{} && return L === Union{} ? Any : L
+        if T === Any || (T <: AbstractArray && !isconcretetype(T))
+            isempty(views) && return eltype(T)
+            V = mapreduce(eltype, typejoin, views)
+            return V <: L ? L : V
+        end
+        return argtype(L, E, T, views)
+    end
+    if L === Union{} && typeintersect(E, AbstractArray) !== Union{}
+        return eltype(eltype(views)) # The first column can have more levels than its type shows
+    end
+    return T <: L ? L : T
 end
 
-function preallocate(C, f, itrs)
-    itrs = expand(C, itrs)
-    # * Generate leaf iterator
-    idxs = nindices(leaf(C), first(itrs))
-    xs = map(Base.Fix2(nviews, idxs), itrs)
-
-    # * Preallocate output
-    # The types of the arguments, not of the first ones: wrong for empty or mixed-type inputs
-    Ts = map((itr, x) -> argtype(leaf(C), typeof(first(itrs)), typeof(itr), x), itrs, xs)
-    T = Base.promote_op(f, Ts...) # Also accepts `Union{}`, the element type of `()`
-
-    if !(leaf(C) in (All, Union{})) && !sniff_leaf(leaf(C), typeof(first(itrs)))
-        throw(ArgumentError("Leaf type $(leaf(C)) not found in input of type $(typeof(first(itrs)))"))
+function preallocate(C, f, inputs)
+    itrs = expand(C, inputs)
+    L = leaf(C)
+    x, expanded = first(inputs), first(itrs)
+    if hasexpansion(C) && !(L in (All, Union{})) && isempty(expanded) &&
+            eltype(x) <: eltype(expanded) && !sniff_leaf(L, expanded) && sniff_leaf(L, x)
+        itrs = (similar(expanded, eltype(x)), Base.tail(itrs)...) # The empty column widened
     end
-    out = nsimilar(leaf(C), T, first(itrs))
-
-    return out, idxs, xs
+    a = first(itrs)
+    idxs = nindices(L, a)
+    xs = map(Base.Fix2(nviews, idxs), itrs)
+    if !(L in (All, Union{})) && !sniff_leaf(L, a)
+        throw(ArgumentError("Leaf type $L not found in input of type $(typeof(a))"))
+    end
+    Ts = map((itr, v) -> argtype(L, a, itr, v), itrs, xs)
+    T = Base.promote_op(f, Ts...)
+    out = nsimilar(L, T, a)
+    S = Union{}
+    if !(L in (All, Union{})) && !isconcretetype(T) && length(Ts) > 1
+        # Only ambiguous columns could also have matched the leaf type.
+        args = map(t -> typeintersect(t, L) === Union{} ? t : L, Base.tail(Ts))
+        S = Base.promote_op(f, first(Ts), args...)
+    end
+    return out, idxs, xs, T, S
 end
 
 function _map(f, c::C, args...; kwargs...) where {C <: AbstractChart}
@@ -396,22 +499,35 @@ output leaves. Backends only need to provide `kernel!`, which drives `g` over `e
 and writes results into `ys`. Logger lifecycle and exception safety are handled here.
 """
 function _run_map(kernel!::F, f::G, C::AbstractChart, itrs::Tuple) where {F, G}
-    out, idxs, xs = preallocate(C, f, itrs)
-    init_log!(C, length(idxs))
+    out, idxs, xs, T, S = preallocate(C, f, itrs)
+    ys = nviews(out, idxs)
+    P = _job(progress(C))
     g = (i, x...) -> begin
         y = f(map(getindex, x)...)
-        log_log!(C, i, y)
+        log_log!(P, i, y)
         return y
     end
     try
-        ys = nviews(out, idxs)
-        kernel!(g, ys, idxs, xs)
+        init_log!(P, length(idxs), C)
+        try
+            kernel!(g, ys, idxs, xs)
+        finally
+            close_log!(P)
+        end
     finally
-        close_log!(C)
+        _publish!(progress(C), P)
+    end
+    # Only the completed results tell us whether a narrower type is safe.
+    if isconcretetype(S) && !isempty(ys) && all(v -> v[] isa S, ys)
+        return _narrow(T, S, out)
     end
     return out
 end
 
+function _narrow(::Type{T}, ::Type{S}, out) where {T, S}
+    eltype(out) === T && return copyto!(similar(out, S), out)
+    return map(x -> _narrow(T, S, x), out)
+end
 
 function Base.map(f, c::C, itrs...) where {C <: AbstractChart}
     return _map(f, c, itrs...)

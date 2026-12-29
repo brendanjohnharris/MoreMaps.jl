@@ -50,6 +50,14 @@ mutable struct Monitor <: Progress
 end
 Monitor() = Monitor(0, 0.0, 0, 0, 0.0, nothing, 0.0, Base.gc_num())
 
+_fork(::Monitor) = Monitor()
+function _save!(M::Monitor, job)
+    for field in fieldnames(Monitor)
+        setfield!(M, field, getfield(job, field))
+    end
+    return
+end
+
 function init_log!(M::Monitor, total, C = nothing)
     M.n = total
     M.backend = C === nothing ? nothing : backend(C)

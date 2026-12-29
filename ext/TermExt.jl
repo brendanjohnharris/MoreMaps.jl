@@ -1,9 +1,7 @@
 module TermExt
 using Term
 import MoreMaps
-import MoreMaps: LogLogger, init_log!, log_log!, close_log!
-import Base.Threads: Atomic, ReentrantLock
-import Distributed: RemoteChannel
+import MoreMaps: init_log!, log_log!, close_log!
 
 const DEFAULT_TERM_PROGRESS = (; columns = :detailed, width = 92, transient = true)
 
@@ -37,38 +35,53 @@ true
 **Note**: Requires Term.jl to be loaded. Creates visual progress bars in the terminal with customizable
 appearance. Set `nlogs = 0` for maximum update frequency, or higher values to reduce rendering overhead.
 The progress bar will be transient by default (disappears when complete).
-Once constructed, a re-used `TermLogger` will accumulate progress bars from subsequent maps.
+A shared `TermLogger` keeps one bar per map, including overlapping maps.
 
 See also: [`MoreMaps.LogLogger`](@ref), [`MoreMaps.ProgressLogger`](@ref), [`MoreMaps.NoProgress`](@ref), [`MoreMaps.Chart`](@ref)
 """
 function MoreMaps.TermLogger(N = 0, args...; kwargs...)
     return MoreMaps.TermLogger(
         N, Term.ProgressBar(; DEFAULT_TERM_PROGRESS..., kwargs...),
-        nothing, nothing
+        nothing, Ref(0), ReentrantLock(), nothing, nothing
     )
 end
 
-function init_log!(P::MoreMaps.TermLogger, N)
-    Term.Progress.addjob!(P.Progress; N)
-    Term.Progress.start!(P.Progress)
-    MoreMaps._open_channel!(P, Bool)
+function MoreMaps._fork(P::MoreMaps.TermLogger)
+    return MoreMaps.TermLogger(P.nlogs, P.Progress, nothing, P.active, P.lck, nothing, nothing)
+end
 
-    job = last(P.Progress.jobs)
-    every = P.nlogs == 0 ? 1 : max(1, div(N, P.nlogs))
-    i = 0
-    ch = P.channel::RemoteChannel{Channel{Bool}}
-    return P.consumer = @async while take!(ch)
-        Term.Progress.update!(job)
-        i += 1
-        i % every == 0 && Term.Progress.render(P.Progress)
+function MoreMaps._save!(P::MoreMaps.TermLogger, job)
+    return P.job, P.channel, P.consumer = job.job, job.channel, job.consumer
+end
+
+function init_log!(P::MoreMaps.TermLogger, N, C = nothing)
+    @lock P.lck begin
+        P.job = Term.Progress.addjob!(P.Progress; N)
+        P.active[] == 0 && Term.Progress.start!(P.Progress)
+        P.active[] += 1
+    end
+    return MoreMaps._listen!(P, C, Bool, false)
+end
+
+function MoreMaps._update!(P::MoreMaps.TermLogger, event)
+    return @lock P.lck begin
+        Term.Progress.update!(P.job)
+        every = MoreMaps._progress_every(P.job.N, P.nlogs)
+        P.job.i % every == 0 && Term.Progress.render(P.Progress)
     end
 end
 
-log_log!(P::MoreMaps.TermLogger, i) = MoreMaps._report!(P, true)
+log_log!(P::MoreMaps.TermLogger, i) = MoreMaps._emit!(P, true)
 
 function close_log!(P::MoreMaps.TermLogger)
-    MoreMaps._close_consumer!(P, false)
-    return Term.Progress.stop!(P.Progress)
+    return try
+        MoreMaps._finish!(P, false)
+    finally
+        @lock P.lck begin
+            P.active[] -= 1
+            P.active[] == 0 && Term.Progress.stop!(P.Progress)
+        end
+    end
 end
 
 end # module
