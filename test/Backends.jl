@@ -285,23 +285,41 @@ end
     end
 end
 
-@testitem "Chunks of threaded maps" setup = [Setup] begin
-    for n in (0, 1, 2, 7, 100, 1001), slow in (0, 3)
+@testitem "Threads take one element at a time" setup = [Setup] begin
+    using Distributed: remotecall_eval
+    for n in (0, 1, 2, 7, 1001)
         counts = [Threads.Atomic{Int}(0) for _ in 1:n]
-        y = map(Chart(Threaded()), 1:n) do i
-            Threads.atomic_add!(counts[i], 1)
-            i % 50 < slow && sleep(0.001) # Chunks grow and shrink
-            return -i
-        end
-        @test y == -(1:n)
+        @test map(i -> (Threads.atomic_add!(counts[i], 1); -i), Chart(Threaded()), 1:n) == -(1:n)
         @test all(c -> c[] == 1, counts)
     end
     @test_throws "element 60" map(i -> i == 60 ? error("element 60") : i, Chart(Threaded()), 1:100)
 
-    if Threads.nthreads() > 1 # Slow elements next to each other go to different threads
-        nt = Threads.nthreads()
-        ids = map(i -> (i <= nt && sleep(0.2); objectid(current_task())), Chart(Threaded()), 1:100nt)
-        @test allunique(ids[1:nt])
+    w = only(addprocs(1; exeflags = "--threads=4")) # The tests can run with a single thread
+    try
+        @everywhere using MoreMaps
+        @test remotecall_fetch(Threads.nthreads, w) == 4
+        # Slow elements after many cheap ones; `Main` since the worker lacks the test module
+        tasks = remotecall_eval(
+            Main, w, quote
+                map(i -> (i > 1000 && sleep(0.2); objectid(current_task())), Chart(Threaded()), 1:1004)
+            end
+        )
+        @test allunique(tasks[1001:1004])
+        finished = remotecall_eval( # An element can wait for the next one
+            Main, w, quote
+                map(1:20) do _
+                    c = Channel{Int}(1)
+                    f(i) = i == 1000 ? take!(c) : i == 1001 ? (put!(c, i); i) : i
+                    t = Threads.@spawn map(f, Chart(Threaded()), 1:2000)
+                    done = timedwait(() -> istaskdone(t), 5) == :ok
+                    done || close(c)
+                    done && fetch(t)[1000] == 1001
+                end
+            end
+        )
+        @test all(finished)
+    finally
+        rmprocs(w)
     end
 end
 
@@ -313,8 +331,6 @@ end
         return i
     end
     x = 1:20_000
-    a() = @elapsed map(spin, Chart(), x)
-    b() = @elapsed map(spin, Chart(Threaded()), x)
-    a(), b()
-    @test any(_ -> b() < 1.3 * a(), 1:20) # Handing out elements costs less than the work
+    best(f) = (f(); minimum(@elapsed(f()) for _ in 1:10))
+    @test best(() -> map(spin, Chart(Threaded()), x)) < 1.3 * best(() -> map(spin, Chart(), x))
 end
