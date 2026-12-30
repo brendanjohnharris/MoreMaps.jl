@@ -261,7 +261,8 @@ end
         end
         return out
     end
-    function ratio(base, ours; limit = 1.5) # Best times so far; tries again if the machine was busy
+    limit = Sys.isapple() ? 3 : 1.5 # Switching tasks is slow on macOS, also in `@threads :greedy`
+    function ratio(base, ours) # Best times so far; tries again if the machine was busy
         base(), ours()
         b = o = Inf
         for _ in 1:20
@@ -274,12 +275,12 @@ end
     quiet = QualityLogger(; io = devnull)
     with_logger(NullLogger()) do
         @testset "$(nameof(typeof(P)))" for P in (NoProgress(), LogLogger(0), CallbackLogger(identity), quiet)
-            @test ratio(() -> map(spin, x), () -> map(spin, Chart(P), x)) < 1.5
-            @test ratio(() -> threaded(spin, x), () -> map(spin, Chart(Threaded(), P), x)) < 1.5
-            @test ratio(() -> asyncmap(spin, x), () -> map(spin, Chart(Asyncmap(), P), x)) < 1.5
-            @test ratio(() -> pmap(spin, x), () -> map(spin, Chart(Pmap(), P), x)) < 1.5
+            @test ratio(() -> map(spin, x), () -> map(spin, Chart(P), x)) < limit
+            @test ratio(() -> threaded(spin, x), () -> map(spin, Chart(Threaded(), P), x)) < limit
+            @test ratio(() -> asyncmap(spin, x), () -> map(spin, Chart(Asyncmap(), P), x)) < limit
+            @test ratio(() -> pmap(spin, x), () -> map(spin, Chart(Pmap(), P), x)) < limit
         end
-        late = CallbackLogger(_ -> spin(0)) # The check itself must notice a slow map
-        @test ratio(() -> map(spin, x), () -> map(spin, Chart(late), x)) > 1.5
+        late = CallbackLogger(_ -> foreach(spin, 1:4)) # The check itself must notice a slow map
+        @test ratio(() -> map(spin, x), () -> map(spin, Chart(late), x)) > limit
     end
 end
