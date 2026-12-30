@@ -5,8 +5,7 @@ import ProgressLogging: @logmsg, Progress
 import MoreMaps
 import MoreMaps: LogLogger, init_log!, log_log!, close_log!
 using UUIDs
-import Base.Threads: Atomic, ReentrantLock
-import Distributed: RemoteChannel
+import Base.Threads: Atomic
 
 """
     ProgressLogger(nlogs::Int = 10; id = UUIDs.uuid4(), kwargs...)
@@ -17,7 +16,7 @@ Useful for applications that need standardized progress reporting (e.g., Pluto.j
 
 ## Arguments
 - `nlogs::Int`: Approximate number of progress updates (default: 10); `0` reports every element
-- `id`: Unique identifier for the progress logger (default: auto-generated UUID)
+- `id`: Identifier for the first job (default: auto-generated UUID). Overlapping jobs get fresh IDs
 - `kwargs...`: Additional keyword arguments passed to `ProgressLogging.Progress`
 
 ## Usage
@@ -68,33 +67,36 @@ function MoreMaps.ProgressLogger(args...; id = UUIDs.uuid4(), kwargs...)
     )
 end
 
-function init_log!(P::MoreMaps.ProgressLogger, total)
+function MoreMaps._job(P::MoreMaps.ProgressLogger)
+    info = MoreMaps._job(P.info)
+    info === P.info && return P
+    return MoreMaps.ProgressLogger(info, Progress(uuid4(); name = P.Progress.name))
+end
+MoreMaps._publish!(P::MoreMaps.ProgressLogger, job) = MoreMaps._publish!(P.info, job.info)
+
+function init_log!(P::MoreMaps.ProgressLogger, total, C = nothing)
     P.info.total = total
     P.info.current = Atomic{Int}(0)
     P.info.started_at = time()
-    P.info.channel = RemoteChannel(() -> Channel{Bool}(max(P.info.nlogs, 1) + 1), 1)
-    P.info.lck = ReentrantLock()
-
-    # * Start progress
-    @logmsg PLG.ProgressLevel Progress(P.Progress.id, 0.0; name = P.Progress.name)
-
-    every = MoreMaps._progress_every(P.info.total, P.info.nlogs)
-    return P.info.consumer = @async while take!(P.info.channel)
-        Threads.lock(P.info.lck) do
-            Threads.atomic_add!(P.info.current, 1)
-            progress = min(P.info.current[] * every, P.info.total) / P.info.total
-            @logmsg PLG.ProgressLevel Progress(
-                P.Progress.id, progress;
-                name = P.Progress.name
-            )
-        end
-    end
+    @lock P.info.lck @logmsg PLG.ProgressLevel Progress(P.Progress.id, 0.0; name = P.Progress.name)
+    return MoreMaps._listen!(P.info, C, Bool, false, P)
 end
-log_log!(P::MoreMaps.ProgressLogger, args...) = log_log!(P.info, args...)
+
+function MoreMaps._update!(P::MoreMaps.ProgressLogger, event)
+    Threads.atomic_add!(P.info.current, 1)
+    every = MoreMaps._progress_every(P.info.total, P.info.nlogs)
+    progress = min(P.info.current[] * every, P.info.total) / P.info.total
+    return @lock P.info.lck @logmsg PLG.ProgressLevel Progress(P.Progress.id, progress; name = P.Progress.name)
+end
+
+function log_log!(P::MoreMaps.ProgressLogger, i)
+    every = MoreMaps._progress_every(P.info.total, P.info.nlogs)
+    return (i % every == 0 || i == P.info.total) && MoreMaps._emit!(P.info, true, P)
+end
 
 function close_log!(P::MoreMaps.ProgressLogger)
     close_log!(P.info)
-    return @logmsg PLG.ProgressLevel Progress(P.Progress.id; name = P.Progress.name, done = true)
+    return @lock P.info.lck @logmsg PLG.ProgressLevel Progress(P.Progress.id; name = P.Progress.name, done = true)
 end
 
 end

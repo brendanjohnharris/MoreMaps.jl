@@ -54,9 +54,8 @@ const SequentialChart = Chart{L, B, P, E} where {L, B <: Sequential, P, E}
 
 function MoreMaps._map(f, C::SequentialChart, itrs...)
     return MoreMaps._run_map(f, C, itrs) do g, ys, idxs, xs
-        res = @sync Base.map(g, eachindex(idxs), xs...)
-        map(ys, res) do y, x
-            @inbounds y[] = x
+        for i in eachindex(idxs)
+            @inbounds ys[i][] = g(i, map(Base.Fix2(getindex, i), xs)...)
         end
     end
 end

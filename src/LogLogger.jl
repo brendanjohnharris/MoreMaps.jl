@@ -63,33 +63,30 @@ function _format_elapsed_total(elapsed::Real, estimated_total::Real)
     return "$(_format_human_time(elapsed)) / $(_format_human_time(estimated_total))"
 end
 
-function init_log!(P::LogLogger, total)
+_fork(P::LogLogger) = LogLogger(; nlogs = P.nlogs, level = P.level, lck = P.lck)
+function _save!(P::LogLogger, job)
+    P.total, P.current, P.started_at = job.total, job.current, job.started_at
+    return P.channel, P.consumer = job.channel, job.consumer
+end
+
+function init_log!(P::LogLogger, total, C = nothing)
     P.total = total
     P.current = Atomic{Int}(0)
     P.started_at = time()
-    _open_channel!(P, Bool, max(P.nlogs, 1) + 1)
-    P.lck = ReentrantLock()
-
-    @logmsg P.level "Progress: 0 / $(P.total) (??s / ??s)"
-
-    every = _progress_every(P.total, P.nlogs)
-    ch = P.channel::RemoteChannel{Channel{Bool}}
-    return P.consumer = @async while take!(ch)
-        Threads.lock(P.lck) do
-            Threads.atomic_add!(P.current, 1)
-            done = min(P.current[] * every, P.total)
-            elapsed = max(time() - P.started_at, eps())
-            estimated_total = if done > 0
-                elapsed * P.total / done
-            else
-                Inf
-            end
-            @logmsg P.level "Progress: $(done) / $(P.total) ($(_format_elapsed_total(elapsed, estimated_total)))"
-        end
-    end
+    @lock P.lck @logmsg P.level "Progress: 0 / $(P.total) (??s / ??s)"
+    return _listen!(P, C, Bool, false)
 end
+
+function _update!(P::LogLogger, event)
+    Threads.atomic_add!(P.current, 1)
+    done = min(P.current[] * _progress_every(P.total, P.nlogs), P.total)
+    elapsed = max(time() - P.started_at, eps())
+    estimated_total = elapsed * P.total / done
+    return @lock P.lck @logmsg P.level "Progress: $(done) / $(P.total) ($(_format_elapsed_total(elapsed, estimated_total)))"
+end
+
 function log_log!(P::LogLogger, i)
     every = _progress_every(P.total, P.nlogs)
-    return (i % every == 0 || i == P.total) && _report!(P, true) # Last log reaches total
+    return (i % every == 0 || i == P.total) && _emit!(P, true)
 end
-close_log!(P::LogLogger) = _close_consumer!(P, false)
+close_log!(P::LogLogger) = _finish!(P, false)

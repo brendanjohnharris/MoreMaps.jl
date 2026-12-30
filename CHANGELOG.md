@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- With a leaf type and an abstract later input, a map can narrow the result after computing every element. For example, `map(+, Chart(Int), [1, 2], Any[10, 20])` returns a `Vector{Int}`.
+- Products and zips of ordinary ranges and arrays with concrete element types can fill the argument arrays in one pass without a second array of tuples.
+
+### Fixed
+- Concurrent and nested maps can share a built-in logger. Before, they could hang or lose reports. This includes maps started by a callback.
+- `Sequential` computes and reports in the calling task, in order. IO and callbacks that wait can still let other tasks run. A callback that waits for a later element of its own map now deadlocks.
+- A callback error reaches the caller even when more than 256 elements remain. Before, the map could hang.
+- Preallocation uses element types without sampling the leaves. Before, a later input could be read twice or throw an `UndefRefError`. Arrays that define `eltype` on instances keep that type.
+- `transpose` and `adjoint` expansions work on numeric vectors and matrices with `Any` or nullable elements.
+- A nested map with no leaves accepts `()` and `Union{}[]` as later inputs.
+- Empty expansions accept a matching leaf type even if the expansion widened the first column.
+- Vectors with offset axes work as inputs, also from products and zips. Before, they threw a `BoundsError`.
+- Expansion rows can be dictionaries with integer keys or have `getindex` without `iterate`.
+- With `Union{}`, a map over `Any[1, [2, 3]]` visits all three elements and keeps the nesting, with or without an expansion.
+
 ## [0.4.2] - 2026-12-27
 
 ### Changed

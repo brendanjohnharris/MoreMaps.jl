@@ -213,3 +213,74 @@ end
     z = @inferred map(+, Chart(), x, y)
     @test z == _z
 end
+
+@testitem "As Base.map for every backend, logger and leaf" setup = [Setup] begin
+    using OffsetArrays, OhMyThreads, Polyester
+    struct AnyWrapper <: AbstractVector{Any} # Only the instance knows its element type
+        data::Vector
+    end
+    Base.size(x::AnyWrapper) = size(x.data)
+    Base.getindex(x::AnyWrapper, i::Int) = x.data[i]
+    Base.eltype(x::AnyWrapper) = eltype(x.data)
+
+    flat = [
+        (+, [1, 2], [3, 4], Int), (+, [1, 2], Any[3, 4], Int), (+, [1, 2], Any[3, 4.5], Any),
+        (+, [1, 2], Union{Missing, Int}[3, missing], Union{Missing, Int}), (+, [1, 2], AnyWrapper([3, 4]), Int),
+        (+, [1 2; 3 4], [5 6; 7 8], Int), (+, Int[], Int[], Int),
+        (+, OffsetArray([1, 2], 0:1), OffsetArray([3, 4], 0:1), Int),
+    ]
+    loggers = (NoProgress(), LogLogger(0), CallbackLogger(identity), QualityLogger(; io = devnull))
+    loggers = (loggers..., CompositeLogger(loggers[2:end])) # Shared by all maps below
+    with_logger(NullLogger()) do
+        for B in (Sequential(), Threaded(), Asyncmap(), Pmap(), OhMyThreaded(), Polyestered()), P in loggers
+            B isa Polyestered && !(P isa NoProgress) && continue # Not supported
+            for (f, x, y, T) in flat, L in (Int, Union{}, MoreMaps.All)
+                z = map(f, Chart(L, B, P), x, y)
+                @test isequal(z, map(f, x, y))
+                @test axes(z) == axes(x)
+                L === Int && @test eltype(z) == T
+            end
+            @test map(+, Chart(Int, B, P), (1, 2), (3, 4)) === (4, 6)
+            @test isequal(map(-, Chart(Int, B, P), [[1, 2], Int[]]), [[-1, -2], Int[]])
+            @test map(+, Chart(Int, B, P, Iterators.product), [1, 2], Any[3, 4]) == [4 5; 5 6]
+        end
+    end
+end
+
+@testitem "As fast as Base for elements of 100 µs" setup = [Setup] begin
+    function spin(i)
+        t = time_ns() + 100_000
+        while time_ns() < t
+        end
+        return i
+    end
+    function threaded(f, x)
+        out = similar(x)
+        Threads.@threads for i in eachindex(x)
+            out[i] = f(x[i])
+        end
+        return out
+    end
+    limit = Sys.isapple() ? 3 : 1.5 # Switching tasks is slow on macOS, also in `@threads :greedy`
+    function ratio(base, ours) # Best times so far; tries again if the machine was busy
+        base(), ours()
+        b = o = Inf
+        for _ in 1:20
+            b, o = min(b, @elapsed base()), min(o, @elapsed ours())
+            o < limit * b && break
+        end
+        return o / b
+    end
+    x = collect(1:100)
+    quiet = QualityLogger(; io = devnull)
+    with_logger(NullLogger()) do
+        @testset "$(nameof(typeof(P)))" for P in (NoProgress(), LogLogger(0), CallbackLogger(identity), quiet)
+            @test ratio(() -> map(spin, x), () -> map(spin, Chart(P), x)) < limit
+            @test ratio(() -> threaded(spin, x), () -> map(spin, Chart(Threaded(), P), x)) < limit
+            @test ratio(() -> asyncmap(spin, x), () -> map(spin, Chart(Asyncmap(), P), x)) < limit
+            @test ratio(() -> pmap(spin, x), () -> map(spin, Chart(Pmap(), P), x)) < limit
+        end
+        late = CallbackLogger(_ -> foreach(spin, 1:4)) # The check itself must notice a slow map
+        @test ratio(() -> map(spin, x), () -> map(spin, Chart(late), x)) > limit
+    end
+end

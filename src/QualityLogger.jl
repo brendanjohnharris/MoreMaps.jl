@@ -70,6 +70,8 @@ Base.@kwdef mutable struct QualityLogger <: ChannelProgress
     row_pos::Int = 0
     block_width::Int = 50
     started_at::Float64 = 0.0
+    pending::IOBuffer = IOBuffer()
+    lck::ReentrantLock = ReentrantLock()
     channel::Union{Nothing, RemoteChannel{Channel{Float64}}} = nothing
     consumer::Union{Nothing, Task} = nothing
 end
@@ -227,43 +229,38 @@ function _print_prefix(P::QualityLogger)
     return _ql_print_prefix!(_ql_active_io(P), P)
 end
 
-function _ql_consume!(P::QualityLogger)
+function _fork(P::QualityLogger)
+    return QualityLogger(;
+        nlogs = P.nlogs, width = P.width, status_width = P.status_width,
+        quality = P.quality, io = P.io, use_color = P.use_color, lck = P.lck
+    )
+end
+function _save!(P::QualityLogger, job)
+    P.total, P.done, P.started_at = job.total, job.done, job.started_at
+    P.row_index, P.row_pos, P.block_width = job.row_index, job.row_pos, job.block_width
+    return P.channel, P.consumer = job.channel, job.consumer
+end
+
+function _ql_flush!(P)
     io = _ql_active_io(P)
-    pending = IOBuffer()
-    every = _ql_every(P)
-    ch = P.channel::RemoteChannel{Channel{Float64}}
-    while true
-        score = take!(ch)
-        if isnan(score)
-            chunk = String(take!(pending))
-            !isempty(chunk) && print(io, chunk)
-            if P.done > 0
-                print(io, '\n')
-                _ql_print_block_bracket_bottom!(io, P)
-            end
-            print(io, '\n')
-            flush(io)
-            return
-        end
+    return @lock P.lck begin
+        print(io, String(take!(P.pending)))
+        flush(io)
+    end
+end
 
-        bucket = _ql_bucket(score)
-        P.done += 1
-        P.row_pos += 1
-
-        _ql_print_block!(pending, bucket, P.use_color)
-
-        if P.row_pos >= P.block_width && P.done < P.total
-            P.row_index += 1
-            P.row_pos = 0
-            print(pending, '\n')
-            _ql_print_prefix!(pending, P)
-        end
-
-        if (P.done == P.total) || (P.done % every == 0)
-            chunk = String(take!(pending))
-            !isempty(chunk) && print(io, chunk)
-            flush(io)
-        end
+function _update!(P::QualityLogger, score)
+    P.done += 1
+    P.row_pos += 1
+    _ql_print_block!(P.pending, _ql_bucket(score), P.use_color)
+    if P.row_pos >= P.block_width && P.done < P.total
+        P.row_index += 1
+        P.row_pos = 0
+        print(P.pending, '\n')
+        _ql_print_prefix!(P.pending, P)
+    end
+    if P.done == P.total || P.done % _ql_every(P) == 0
+        _ql_flush!(P)
     end
     return
 end
@@ -275,9 +272,7 @@ function init_log!(P::QualityLogger, total, C = nothing)
     P.row_pos = 0
     P.block_width = P.width > 0 ? P.width : min(floor(Int, sqrt(max(total, 1)) * 2), 50)
     P.started_at = time()
-    _open_channel!(P, Float64)
-
-    io = _ql_active_io(P)
+    io = P.pending
     if !isnothing(C)
         print(io, "N=$(total) with ")
         if P.use_color
@@ -290,9 +285,8 @@ function init_log!(P::QualityLogger, total, C = nothing)
     _ql_print_legend!(io, P)
     _ql_print_block_bracket!(io, P)
     _ql_print_prefix!(io, P)
-    flush(io)
-
-    return P.consumer = @async _ql_consume!(P)
+    _ql_flush!(P)
+    return _listen!(P, C, Float64, NaN)
 end
 
 function log_log!(P::QualityLogger, i, y)
@@ -301,9 +295,17 @@ function log_log!(P::QualityLogger, i, y)
     catch
         false
     end
-    return _report!(P, _ql_score(q))
+    return _emit!(P, _ql_score(q))
 end
 
-log_log!(P::QualityLogger, i) = _report!(P, _ql_score(P.quality(nothing)))
+log_log!(P::QualityLogger, i) = _emit!(P, _ql_score(P.quality(nothing)))
 
-close_log!(P::QualityLogger) = _close_consumer!(P, NaN)
+function close_log!(P::QualityLogger)
+    _finish!(P, NaN)
+    if P.done > 0
+        print(P.pending, '\n')
+        _ql_print_block_bracket_bottom!(P.pending, P)
+    end
+    print(P.pending, '\n')
+    return _ql_flush!(P)
+end

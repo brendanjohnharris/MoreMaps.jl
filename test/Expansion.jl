@@ -214,3 +214,79 @@ end
     f(_, y) = y isa Int ? y : 0.0f0
     @test map(f, Chart(Union{}, zip), [[[1]], [["a"]]], [[[n]], [[2]]]) == [[[n]], [[2]]]
 end
+
+@testitem "Transpose and adjoint expansions" setup = [Setup] begin
+    for E in (transpose, adjoint), T in (Union{Missing, Int}, Any)
+        for x in (T[1, 2], T[1, missing], T[1 2; missing 4], T[1 2; 3 4])
+            @test isequal(map(-, Chart(E), x), E(-x))
+        end
+    end
+    @test map(identity, Chart(adjoint), Any[1 + 2im, 3]) == [1 - 2im 3]
+    @test isequal(map(identity, Chart(x -> transpose(x)), Any[missing, 1]), transpose([missing, 1]))
+    @test isequal(map(identity, Chart(x -> adjoint(x)), Union{Int, Missing}[1, missing]), adjoint([1, missing]))
+end
+
+@testitem "Empty expansion leaf types" setup = [Setup] begin
+    rows(x) = ((i,) for i in x)
+    for L in (Real, Union{Float64, Int}, Union{Missing, Int}), E in (rows, reverse)
+        @test map(identity, Chart(L, E), L[]) isa Vector{L}
+    end
+    for E in (rows, reverse, Iterators.product, zip)
+        @test_throws ArgumentError map(identity, Chart(Int, E), Float64[])
+    end
+end
+
+@testitem "Indexed expansion rows" setup = [Setup] begin
+    struct Entry
+        a::Int
+        b::Int
+    end
+    Base.getindex(r::Entry, i::Int) = getfield(r, i)
+    @test map(+, Chart((a, b) -> Entry.(a, b)), [1, 2], [3, 4]) == [4, 6]
+    row(a, b) = Dict(2 => b, 1 => a)
+    @test map(tuple, Chart((a, b) -> row.(a, b)), [1], [3]) == [(1, 3)]
+    @test map(tuple, Chart(x -> row.(x, x)), [1, 2]) == [(1, 1), (2, 2)]
+    @test map(tuple, Chart((a, b) -> [Dict(1 => a[1])]), [1], [3]) == [(1,)]
+    @test map(tuple, Chart(x -> [Dict(4 => x[1], -2 => x[2])]), [1, 2]) == [(2, 1)]
+    @test map(tuple, Chart(x -> [Dict(:a => x[1])]), [1]) == [(:a => 1,)]
+end
+
+@testitem "One pass over a wide product" setup = [Setup] begin
+    args = ntuple(_ -> 1:3, 8)
+    C = Chart(Iterators.product)
+    @test map(+, C, args...) == map(sum, Iterators.product(args...))
+    bytes(c, x) = @allocated MoreMaps.expand(c, x)
+    bytes(C, args)
+    @test map(+, Chart(zip), [1 2; 3 4], 1:4) == [2, 5, 5, 8]
+    @test map(+, Chart(zip), fill(1), [2, 3]) == [3]
+    columns = length(args) * 3^8 * sizeof(Int)
+    @test bytes(C, args) < 3columns ÷ 2 # No second copy of the product
+    n = Ref(0)
+    rows(x) = ((i, (n[] += 1; i)) for i in x)
+    @test map(+, Chart(rows), 1:3) == [2, 4, 6]
+    @test n[] == 3
+end
+
+@testitem "Offset axes" setup = [Setup] begin
+    using OffsetArrays
+    x = OffsetArray([1, 2, 3], -1:1)
+    for B in (Sequential(), Threaded(), Asyncmap())
+        y = map(-, Chart(B), x)
+        @test y == -x
+        @test axes(y) == axes(x)
+    end
+    @test map(+, Chart(Int), x, OffsetArray(Any[1, 2, 3], -1:1)) == 2x
+    @test only(map(-, Chart(Int), [x])) == -x
+    m = OffsetArray([1 2; 3 4], 0:1, 2:3)
+    @test map(-, Chart(), m) == -m
+    @test_throws BoundsError map(+, Chart(), x, [1, 2, 3])
+
+    r = Base.IdentityUnitRange(2:3) # A range, but its axes don't start at 1
+    for (f, y) in ((Iterators.product, 1:2), (Iterators.product, x), (zip, r))
+        rows = collect(f(r, y))
+        z = map(+, Chart(f), r, y)
+        @test axes(z) == axes(rows)
+        @test z == map(sum, rows)
+    end
+    @test_throws DimensionMismatch map(+, Chart(zip), r, 1:2)
+end

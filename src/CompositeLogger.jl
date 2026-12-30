@@ -37,8 +37,29 @@ CompositeLogger(ls...) = CompositeLogger(ls)
 
 # Explicit 3-arg init_log! and log_log!(P, i, y) forwarding is load-bearing: the generic
 # Progress fallbacks would strip `C` and `y` before children (e.g. QualityLogger) see them.
-init_log!(P::CompositeLogger, N) = foreach(l -> init_log!(l, N), P.loggers)
-init_log!(P::CompositeLogger, N, C) = foreach(l -> init_log!(l, N, C), P.loggers)
+init_log!(P::CompositeLogger, N) = _init_all!(P.loggers, N)
+init_log!(P::CompositeLogger, N, C) = _init_all!(P.loggers, N, C)
+_init_all!(::Tuple{}, args...) = nothing
+function _init_all!(loggers, args...)
+    init_log!(first(loggers), args...)
+    return try
+        _init_all!(Base.tail(loggers), args...)
+    catch
+        close_log!(first(loggers))
+        rethrow()
+    end
+end
 log_log!(P::CompositeLogger, i) = foreach(l -> log_log!(l, i), P.loggers)
 log_log!(P::CompositeLogger, i, y) = foreach(l -> log_log!(l, i, y), P.loggers)
-close_log!(P::CompositeLogger) = foreach(close_log!, P.loggers)
+_job(P::CompositeLogger) = @lock _state_lock CompositeLogger(map(_job, P.loggers))
+_publish!(P::CompositeLogger, job) = @lock _state_lock foreach(_publish!, P.loggers, job.loggers)
+
+close_log!(P::CompositeLogger) = _close_all!(P.loggers)
+_close_all!(::Tuple{}) = nothing
+function _close_all!(loggers)
+    return try
+        close_log!(first(loggers))
+    finally
+        _close_all!(Base.tail(loggers))
+    end
+end
