@@ -284,3 +284,53 @@ end
         @test ratio(() -> map(spin, x), () -> map(spin, Chart(late), x)) > limit
     end
 end
+
+@testitem "Threads take one element at a time" setup = [Setup] begin
+    using Distributed: remotecall_eval
+    for n in (0, 1, 2, 7, 1001)
+        counts = [Threads.Atomic{Int}(0) for _ in 1:n]
+        @test map(i -> (Threads.atomic_add!(counts[i], 1); -i), Chart(Threaded()), 1:n) == -(1:n)
+        @test all(c -> c[] == 1, counts)
+    end
+    @test_throws "element 60" map(i -> i == 60 ? error("element 60") : i, Chart(Threaded()), 1:100)
+
+    w = only(addprocs(1; exeflags = "--threads=4")) # The tests can run with a single thread
+    try
+        @everywhere using MoreMaps
+        @test remotecall_fetch(Threads.nthreads, w) == 4
+        # Slow elements after many cheap ones; `Main` since the worker lacks the test module
+        tasks = remotecall_eval(
+            Main, w, quote
+                map(i -> (i > 1000 && sleep(0.2); objectid(current_task())), Chart(Threaded()), 1:1004)
+            end
+        )
+        @test allunique(tasks[1001:1004])
+        finished = remotecall_eval( # An element can wait for the next one
+            Main, w, quote
+                map(1:20) do _
+                    c = Channel{Int}(1)
+                    f(i) = i == 1000 ? take!(c) : i == 1001 ? (put!(c, i); i) : i
+                    t = Threads.@spawn map(f, Chart(Threaded()), 1:2000)
+                    done = timedwait(() -> istaskdone(t), 5) == :ok
+                    done || close(c)
+                    done && fetch(t)[1000] == 1001
+                end
+            end
+        )
+        @test all(finished)
+    finally
+        rmprocs(w)
+    end
+end
+
+@testitem "Threaded maps of cheap elements" setup = [Setup] begin
+    function spin(i)
+        t = time_ns() + 1000
+        while time_ns() < t
+        end
+        return i
+    end
+    x = 1:20_000
+    best(f) = (f(); minimum(@elapsed(f()) for _ in 1:10))
+    @test best(() -> map(spin, Chart(Threaded()), x)) < 1.3 * best(() -> map(spin, Chart(), x))
+end

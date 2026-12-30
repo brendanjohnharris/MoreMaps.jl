@@ -3,6 +3,7 @@
     Threaded()
 
 Maps concurrently over elements of an array using `Threads.@threads`.
+Each free thread takes the next element, so elements of uneven cost are balanced.
 
 
 Best for:
@@ -49,12 +50,9 @@ export Threaded
 const ThreadedChart = Chart{L, B} where {L, B <: Threaded}
 function MoreMaps._map(f, C::ThreadedChart, itrs...)
     return MoreMaps._run_map(f, C, itrs) do g, ys, idxs, xs
-        @static if VERSION >= v"1.11"
-            Threads.@threads :greedy for i in eachindex(idxs)
-                @inbounds ys[i][] = g(i, map(Base.Fix2(getindex, i), xs)...)
-            end
-        else
-            Threads.@threads for i in eachindex(idxs)
+        next = Threads.Atomic{Int}(1) # As `@threads :greedy`, but without a channel
+        Threads.@threads for _ in 1:Threads.threadpoolsize()
+            while (i = Threads.atomic_add!(next, 1)) <= length(idxs)
                 @inbounds ys[i][] = g(i, map(Base.Fix2(getindex, i), xs)...)
             end
         end
