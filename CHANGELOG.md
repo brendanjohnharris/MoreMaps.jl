@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- `Threaded` hands out up to 8 cheap elements at a time, and expensive ones singly. The overhead per element falls from about 2 to 5 µs to 0.1 µs. On Julia 1.10, elements of uneven cost are now balanced between threads. Elements of a map must not wait for each other.
 - With a leaf type and an abstract later input, a map can narrow the result after computing every element. For example, `map(+, Chart(Int), [1, 2], Any[10, 20])` returns a `Vector{Int}`.
 - Products and zips of ordinary ranges and arrays with concrete element types can fill the argument arrays in one pass without a second array of tuples.
 

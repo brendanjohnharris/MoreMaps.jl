@@ -85,7 +85,7 @@ number of arguments comes from its length or, if unavailable, the number of inpu
 | Backend | Requires | Overhead per element\* | Use when |
 |----|----|----|----|
 | `Sequential` | — | ~0.2 µs | Default; small or fast maps, debugging, deterministic execution order |
-| `Threaded` | `julia -t` | ~4 µs | CPU-bound elements on one machine; `Threads.@threads` |
+| `Threaded` | `julia -t` | ~0.1 µs | CPU-bound elements on one machine, of even or uneven cost; `Threads.@threads` in small chunks |
 | `OhMyThreaded` | OhMyThreads.jl, `julia -t` | ~0.2 µs | Many cheap elements of similar cost. For uneven cost above ~1 µs, use `OhMyThreaded(; scheduler = :greedy)` |
 | `Polyestered` | Polyester.jl, `julia -t` | ~1 µs | Very cheap elements at large N. Supports only `NoProgress` and `Monitor` (Polyester tasks must not yield) |
 | `Asyncmap` | — | ~5 µs | IO-bound elements (file loading, network): tasks overlap while waiting. No gain for CPU-bound work |
